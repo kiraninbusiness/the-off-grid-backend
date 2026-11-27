@@ -16,6 +16,24 @@ import { estimateDelivery } from '../services/deliveryEstimate.js';
 
 const router = Router();
 
+// Public pre-check used by the storefront. Uses the same delivery-zone
+// estimator as order creation so PDP estimates and order estimates agree.
+router.get('/delivery-estimate', (req, res) => {
+  const pincode = String(req.query.pincode || '').replace(/\D/g, '');
+  const estimate = estimateDelivery(pincode);
+  if (!estimate) return res.status(400).json({ message: 'Enter a valid 6-digit Indian pincode.' });
+  res.set('Cache-Control', 'no-store');
+  return res.json({
+    pincode,
+    zone: estimate.zone,
+    estimated_days: estimate.estimated_days,
+    label: estimate.label,
+    min_date: estimate.min_date,
+    max_date: estimate.max_date,
+    note: 'Delivery estimate only. Final serviceability and payment options are confirmed during checkout.'
+  });
+});
+
 
 /*
   AWARD LOYALTY POINTS
