@@ -68,6 +68,10 @@ app.use(helmet({
 const allowedOrigins = [
   process.env.CLIENT_URL || 'http://localhost:5173',
   process.env.CLIENT_URL_WWW,
+  // Stable production Vercel aliases for the storefront.
+  'https://the-off-grid-neon.vercel.app',
+  'https://the-off-grid-kiran-7b47.vercel.app',
+  'https://the-off-grid-git-main-kiran-7b47.vercel.app',
 ].filter(Boolean);
 
 app.use(cors({
