@@ -58,9 +58,16 @@ router.get('/reviews', async (req, res) => {
 // PATCH /api/admin/reviews/:id — hide/unhide a review
 router.patch('/reviews/:id', async (req, res) => {
   const { hidden } = req.body;
+  if (typeof hidden !== 'boolean') {
+    return res.status(400).json({ message: 'hidden must be a boolean.' });
+  }
+  const reviewId = Number(req.params.id);
+  if (!Number.isSafeInteger(reviewId) || reviewId < 1) {
+    return res.status(400).json({ message: 'Invalid review.' });
+  }
   const { rows } = await pool.query(
     'UPDATE reviews SET hidden = $1 WHERE id = $2 RETURNING *',
-    [Boolean(hidden), req.params.id]
+    [hidden, reviewId]
   );
   if (!rows.length) return res.status(404).json({ message: 'Review not found' });
   logAdminAction(req, { action: hidden ? 'review_hidden' : 'review_unhidden', entity: 'review', entityId: req.params.id });
