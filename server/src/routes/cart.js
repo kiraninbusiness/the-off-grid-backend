@@ -9,7 +9,15 @@ router.use(auth);
 async function cartWithProducts(userId) {
   const { rows } = await pool.query(
     `SELECT ci.id, ci.product_id, ci.quantity, ci.selected_size, ci.selected_color, ci.updated_at,
-            p.name, p.price, p.image, p.stock, p.category
+            p.name, p.price, p.image,
+            COALESCE((
+              SELECT v.stock FROM product_variants v
+              WHERE v.product_id = p.id
+                AND LOWER(COALESCE(v.size, '')) = LOWER(COALESCE(ci.selected_size, ''))
+                AND LOWER(COALESCE(v.color, '')) = LOWER(COALESCE(ci.selected_color, ''))
+              LIMIT 1
+            ), p.stock) AS stock,
+            p.category
      FROM cart_items ci
      JOIN products p ON p.id = ci.product_id
      WHERE ci.user_id = $1
@@ -34,25 +42,54 @@ router.put('/item', async (req, res) => {
   if (!isValidCartItem(productId, quantity, selected_size, selected_color)) {
     return res.status(400).json({ message: `Choose a valid product and quantity between 1 and ${MAX_CART_QUANTITY}.` });
   }
-  const product = await pool.query('SELECT id FROM products WHERE id = $1', [productId]);
+  const product = await pool.query('SELECT id, stock FROM products WHERE id = $1', [productId]);
   if (!product.rows.length) return res.status(404).json({ message: 'Product not found.' });
+
+  // Enforce the exact SKU's inventory in the cart API, not just at checkout.
+  // Products without configured SKUs continue to use the product-level stock.
+  const [variant, variantCount] = await Promise.all([
+    pool.query(
+      `SELECT stock FROM product_variants
+       WHERE product_id = $1
+         AND LOWER(COALESCE(size, '')) = LOWER($2)
+         AND LOWER(COALESCE(color, '')) = LOWER($3)
+       LIMIT 1`,
+      [productId, selected_size, selected_color]
+    ),
+    pool.query('SELECT EXISTS(SELECT 1 FROM product_variants WHERE product_id = $1) AS has_variants', [productId])
+  ]);
+  if (variantCount.rows[0].has_variants && !variant.rows.length) {
+    return res.status(409).json({ message: 'Choose an available size and colour for this product.' });
+  }
+  const availableStock = Math.max(0, Number(variant.rows[0]?.stock ?? product.rows[0].stock ?? 0));
+  if (availableStock < 1 || (mode === 'set' && quantity > availableStock)) {
+    return res.status(409).json({ message: availableStock < 1 ? 'This size and colour are out of stock.' : `Only ${availableStock} available for this size and colour.` });
+  }
 
   const { rows } = await pool.query(
     `INSERT INTO cart_items (user_id, product_id, quantity, selected_size, selected_color, updated_at, abandoned_email_sent)
-     VALUES ($1,$2,$3,$4,$5,NOW(),FALSE)
+     SELECT $1,$2,$3,$4,$5,NOW(),FALSE
+     WHERE $3 <= $8
      ON CONFLICT (user_id, product_id, selected_size, selected_color)
      DO UPDATE SET
        quantity = CASE WHEN $6 = 'increment'
-         THEN LEAST(cart_items.quantity + EXCLUDED.quantity, $7)
+         THEN cart_items.quantity + EXCLUDED.quantity
          ELSE EXCLUDED.quantity
        END,
        updated_at = NOW(), abandoned_email_sent = FALSE
-     WHERE ($6 <> 'increment' OR cart_items.quantity < $7)
+     WHERE CASE WHEN $6 = 'increment'
+       THEN cart_items.quantity + EXCLUDED.quantity
+       ELSE EXCLUDED.quantity
+     END <= $8
+       AND CASE WHEN $6 = 'increment'
+         THEN cart_items.quantity + EXCLUDED.quantity
+         ELSE EXCLUDED.quantity
+       END <= $7
      RETURNING *`,
-    [req.user.id, productId, quantity, selected_size, selected_color, mode, MAX_CART_QUANTITY]
+    [req.user.id, productId, quantity, selected_size, selected_color, mode, MAX_CART_QUANTITY, availableStock]
   );
   if (!rows.length) {
-    return res.status(409).json({ message: `You can add up to ${MAX_CART_QUANTITY} of the same size and colour per order.` });
+    return res.status(409).json({ message: `Only ${availableStock} available for this size and colour.` });
   }
   res.status(200).json(rows[0]);
 });
