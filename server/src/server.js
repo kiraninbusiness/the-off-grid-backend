@@ -78,8 +78,16 @@ app.use(cors({
   origin: (origin, callback) => {
     // Same-origin requests / non-browser tools (curl, Postman, the
     // Razorpay webhook) don't send an Origin header at all.
-    if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
-    callback(new Error('Not allowed by CORS'));
+    // Vercel creates unique deployment hostnames for this project; accept
+    // only this project's own Vercel subdomains, never arbitrary vercel.app.
+    const isOffGridVercelOrigin =
+      typeof origin === 'string' &&
+      /^https:\/\/the-off-grid(?:-[a-z0-9-]+)?\.vercel\.app$/i.test(origin);
+    if (!origin || allowedOrigins.includes(origin) || isOffGridVercelOrigin) {
+      return callback(null, true);
+    }
+    console.warn('Rejected CORS origin:', origin);
+    callback(null, false);
   },
 }));
 
