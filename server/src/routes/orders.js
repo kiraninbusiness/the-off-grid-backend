@@ -1264,6 +1264,11 @@ router.patch(
       }
 
       await client.query('COMMIT');
+      // Optional timestamps (migration 20261130_001). Best effort: ignored if the columns don't exist yet.
+      if (status === 'out_for_delivery' || status === 'processing') {
+        const col = status === 'out_for_delivery' ? 'out_for_delivery_at' : 'confirmed_at';
+        pool.query(`UPDATE orders SET ${col} = NOW() WHERE id = $1 AND ${col} IS NULL`, [updatedOrder.id]).catch((err) => { if (err.code !== '42703') console.error('status timestamp failed:', err.message); });
+      }
     } catch (e) {
       await client.query('ROLLBACK');
       console.error('ORDER STATUS UPDATE ERROR:', e.message);
