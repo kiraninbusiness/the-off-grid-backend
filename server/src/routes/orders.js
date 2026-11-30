@@ -784,8 +784,8 @@ router.get('/mine', auth, async (req, res) => {
 
   const withItems = rows.map((order) => {
     // Arrival window for orders still on their way (not delivered, cancelled or returned).
-    const open = ['pending', 'processing', 'shipped'].includes(order.status);
-    const shipped = order.status === 'shipped' && order.shipped_at;
+    const open = ['pending', 'processing', 'shipped', 'out_for_delivery'].includes(order.status);
+    const shipped = ['shipped', 'out_for_delivery'].includes(order.status) && order.shipped_at;
     const est = open ? estimateDelivery(order.shipping_pincode, shipped ? order.shipped_at : order.created_at, { shipped: !!shipped }) : null;
     return {
       ...order,
@@ -1187,7 +1187,7 @@ router.patch(
         return res.status(404).json({ message: 'Order not found' });
       }
 
-      const allowedStatuses = new Set(['pending', 'processing', 'shipped', 'delivered', 'cancelled']);
+      const allowedStatuses = new Set(['pending', 'processing', 'shipped', 'out_for_delivery', 'delivered', 'cancelled']);
       const allowedPaymentStatuses = new Set(['pending', 'paid', 'failed', 'refunded']);
       if (status != null && !allowedStatuses.has(status)) {
         await client.query('ROLLBACK');
@@ -1231,8 +1231,8 @@ router.patch(
            status = COALESCE($1, status),
            payment_status = COALESCE($2, payment_status),
            delivered_at = CASE WHEN $1 = 'delivered' AND delivered_at IS NULL THEN NOW() ELSE delivered_at END,
-           processing_at = CASE WHEN $1 IN ('processing','shipped','delivered') AND processing_at IS NULL THEN NOW() ELSE processing_at END,
-           shipped_at = CASE WHEN $1 = 'shipped' AND shipped_at IS NULL THEN NOW() ELSE shipped_at END,
+           processing_at = CASE WHEN $1 IN ('processing','shipped','out_for_delivery','delivered') AND processing_at IS NULL THEN NOW() ELSE processing_at END,
+           shipped_at = CASE WHEN $1 IN ('shipped','out_for_delivery') AND shipped_at IS NULL THEN NOW() ELSE shipped_at END,
            courier = COALESCE($4, courier),
            awb = COALESCE($5, awb),
            tracking_url = COALESCE($6, tracking_url)
@@ -1273,7 +1273,7 @@ router.patch(
     }
 
     // Status update email — fire and forget
-    if (status && ['processing', 'shipped', 'delivered', 'cancelled'].includes(status)) {
+    if (status && ['processing', 'shipped', 'out_for_delivery', 'delivered', 'cancelled'].includes(status)) {
       const customer = await pool.query('SELECT shipping_email FROM orders WHERE id = $1', [updatedOrder.id]);
       const email = customer.rows[0]?.shipping_email;
       if (email) {
@@ -1285,13 +1285,14 @@ router.patch(
         const statusCopy = {
           processing: `Order ${displayId} is being processed.`,
           shipped: `Order ${displayId} has shipped${updatedOrder.courier ? ` with ${updatedOrder.courier}` : ''}.`,
+          out_for_delivery: `Order ${displayId} is out for delivery today.`,
           delivered: `Order ${displayId} was delivered.`,
           cancelled: `Order ${displayId} was cancelled.`
         };
         createNotification(updatedOrder.user_id, {
           type: 'order_status',
           title: statusCopy[status] || `Order ${displayId} updated`,
-          body: status === 'shipped' && updatedOrder.awb ? `Tracking number: ${updatedOrder.awb}` : null,
+          body: ['shipped', 'out_for_delivery'].includes(status) && updatedOrder.awb ? `Tracking number: ${updatedOrder.awb}` : null,
           link: `/orders`
         });
       }

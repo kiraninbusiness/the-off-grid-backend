@@ -108,15 +108,16 @@ export function orderStatusEmail(order) {
   const statusCopy = {
     processing: 'Your order is being processed.',
     shipped: 'Your order has shipped and is on its way.',
+    out_for_delivery: 'Your order is out for delivery and should reach you today.',
     delivered: 'Your order has been delivered. Enjoy!',
     cancelled: 'Your order has been cancelled.'
   };
   return {
-    subject: `Order OG${String(order.id).padStart(6, '0')} — ${String(order.status || '').toUpperCase()}`,
+    subject: `Order OG${String(order.id).padStart(6, '0')} — ${String(order.status || '').replace(/_/g, ' ').toUpperCase()}`,
     html: wrap(`Order ${String(order.status || '').toUpperCase()}`, `
       <p>${statusCopy[order.status] || 'Your order status has been updated.'}</p>
       <p>Order: <strong>OG${String(order.id).padStart(6, '0')}</strong></p>
-      ${order.status === 'shipped' ? shipmentHtml(order) : ''}
+      ${['shipped', 'out_for_delivery'].includes(order.status) ? shipmentHtml(order) : ''}
     `)
   };
 }
