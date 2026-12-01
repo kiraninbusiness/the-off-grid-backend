@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import jwt from 'jsonwebtoken';
 import { pool } from '../db.js';
 import { auth } from '../middleware/auth.js';
 import { sanitizeText } from '../utils/sanitize.js';
@@ -6,18 +7,61 @@ import { normalizePhotoUrls } from '../services/reviewPhotos.js';
 
 const router = Router();
 
-// GET all reviews for a product, newest first, plus a rating summary
+// Public reads still know who is looking (for "you found this helpful") when a valid token is sent.
+function softUser(req) {
+  const h = req.headers.authorization || '';
+  if (!h.startsWith('Bearer ')) return null;
+  try { return jwt.verify(h.slice(7), process.env.JWT_SECRET); } catch { return null; }
+}
+
+const SORTS = {
+  newest: 'r.created_at DESC',
+  highest: 'r.rating DESC, r.created_at DESC',
+  lowest: 'r.rating ASC, r.created_at DESC',
+  helpful: 'helpful_count DESC, r.created_at DESC'
+};
+
+/*
+  GET /api/reviews/:productId
+    ?sort=newest|highest|lowest|helpful   (default newest)
+    &rating=1..5                          only that star rating
+    &photos=1                             only reviews with approved photos
+    &verified=1                           only verified purchases
+  The summary (count, average, per-star distribution) always covers ALL visible reviews so the filter chips
+  can show real totals. helpful_count / viewer_voted need the review_votes table (migration 20261201_003);
+  without it they simply read 0 / false.
+*/
 router.get('/:productId', async (req, res) => {
   const { productId } = req.params;
+  const viewer = softUser(req);
+  const sort = SORTS[req.query.sort] ? req.query.sort : 'newest';
+  const ratingFilter = [1, 2, 3, 4, 5].includes(Number(req.query.rating)) ? Number(req.query.rating) : null;
+  const wantPhotos = req.query.photos === '1' || req.query.photos === 'true';
+  const wantVerified = req.query.verified === '1' || req.query.verified === 'true';
 
-  const { rows } = await pool.query(
-    `SELECT r.id, r.rating, r.comment, r.created_at, r.verified_purchase, r.fit_feedback, u.name AS user_name
-     FROM reviews r
-     JOIN users u ON u.id = r.user_id
-     WHERE r.product_id = $1 AND r.hidden = FALSE
-     ORDER BY r.created_at DESC`,
-    [productId]
-  );
+  const filters = [];
+  const params = [productId];
+  if (ratingFilter) { params.push(ratingFilter); filters.push(`r.rating = $${params.length}`); }
+  if (wantVerified) filters.push('r.verified_purchase = TRUE');
+  if (wantPhotos) filters.push(`EXISTS (SELECT 1 FROM review_photos ph WHERE ph.review_id = r.id AND ph.status = 'approved')`);
+  const where = ['r.product_id = $1', 'r.hidden = FALSE', ...filters].join(' AND ');
+
+  const base = `SELECT r.id, r.rating, r.comment, r.created_at, r.verified_purchase, r.fit_feedback, u.name AS user_name`;
+  const from = `FROM reviews r JOIN users u ON u.id = r.user_id WHERE ${where}`;
+  let rows;
+  try {
+    params.push(viewer?.id || 0);
+    const v = params.length;
+    ({ rows } = await pool.query(
+      `${base},
+         (SELECT COUNT(*)::int FROM review_votes rv WHERE rv.review_id = r.id) AS helpful_count,
+         EXISTS (SELECT 1 FROM review_votes rv WHERE rv.review_id = r.id AND rv.user_id = $${v}) AS viewer_voted
+       ${from} ORDER BY ${SORTS[sort]}`, params));
+  } catch (e) {
+    if (e.code !== '42P01') throw e;
+    params.pop();
+    ({ rows } = await pool.query(`${base}, 0 AS helpful_count, FALSE AS viewer_voted ${from} ORDER BY ${SORTS[sort === 'helpful' ? 'newest' : sort]}`, params));
+  }
 
   // Only photos an admin approved are public.
   const photoRows = rows.length
@@ -25,18 +69,49 @@ router.get('/:productId', async (req, res) => {
     : [];
   for (const row of rows) row.photos = photoRows.filter((p) => p.review_id === row.id).map((p) => p.url);
 
-  const count = rows.length;
-  const average = count
-    ? rows.reduce((sum, r) => sum + r.rating, 0) / count
-    : 0;
+  const all = (await pool.query(
+    `SELECT r.rating, r.verified_purchase,
+            EXISTS (SELECT 1 FROM review_photos ph WHERE ph.review_id = r.id AND ph.status = 'approved') AS has_photo
+     FROM reviews r WHERE r.product_id = $1 AND r.hidden = FALSE`, [productId])).rows;
+  const count = all.length;
+  const average = count ? all.reduce((sum, r) => sum + r.rating, 0) / count : 0;
+  const distribution = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+  for (const r of all) distribution[r.rating] = (distribution[r.rating] || 0) + 1;
 
   res.json({
     reviews: rows,
     summary: {
       count,
-      average: Math.round(average * 10) / 10
+      average: Math.round(average * 10) / 10,
+      distribution,
+      with_photos: all.filter((r) => r.has_photo).length,
+      verified: all.filter((r) => r.verified_purchase).length,
+      shown: rows.length
     }
   });
+});
+
+// POST /api/reviews/:reviewId/helpful — toggle "helpful" (not on your own review)
+router.post('/:reviewId/helpful', auth, async (req, res) => {
+  const rid = Number(req.params.reviewId);
+  if (!Number.isInteger(rid) || rid <= 0) return res.status(400).json({ message: 'Invalid review' });
+  try {
+    const r = await pool.query('SELECT id, user_id FROM reviews WHERE id = $1 AND hidden = FALSE', [rid]);
+    if (!r.rows.length) return res.status(404).json({ message: 'Review not found' });
+    if (r.rows[0].user_id === req.user.id) return res.status(400).json({ message: 'You cannot vote on your own review.' });
+    const del = await pool.query('DELETE FROM review_votes WHERE review_id = $1 AND user_id = $2', [rid, req.user.id]);
+    let voted = false;
+    if (!del.rowCount) {
+      await pool.query('INSERT INTO review_votes (review_id, user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [rid, req.user.id]);
+      voted = true;
+    }
+    const { rows } = await pool.query('SELECT COUNT(*)::int AS n FROM review_votes WHERE review_id = $1', [rid]);
+    res.json({ voted, helpful_count: rows[0].n });
+  } catch (e) {
+    if (e.code === '42P01') return res.status(503).json({ message: 'Review voting is not available yet' });
+    console.error('REVIEW VOTE FAILED:', e.message);
+    res.status(500).json({ message: 'Could not save your vote' });
+  }
 });
 
 // POST a review — one per user per product. Editing re-submits (upsert).
