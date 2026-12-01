@@ -102,6 +102,22 @@ router.get('/recommendations', async (req,res)=>{
   } catch(e){console.error('RECOMMENDATIONS FAILED:',e.message);res.status(500).json({message:'Could not load recommendations'});}
 });
 
+// Notification preferences (currently: cart reminders). Needs users.cart_reminders (migration 20261201_001);
+// until it exists the GET reports the default and the PUT answers 503 so the app can keep the choice locally.
+router.get('/preferences', async (req,res)=>{
+  try{
+    const {rows}=await pool.query('SELECT cart_reminders FROM users WHERE id=$1',[req.user.id]);
+    res.json({cart_reminders:rows[0]?.cart_reminders!==false});
+  }catch(e){ res.json({cart_reminders:true,persisted:false}); }
+});
+router.put('/preferences', async (req,res)=>{
+  if(typeof req.body?.cart_reminders!=='boolean') return res.status(400).json({message:'cart_reminders must be true or false'});
+  try{
+    await pool.query('UPDATE users SET cart_reminders=$1 WHERE id=$2',[req.body.cart_reminders,req.user.id]);
+    res.json({cart_reminders:req.body.cart_reminders});
+  }catch(e){ res.status(503).json({message:'Preferences are not available yet'}); }
+});
+
 // Gift ideas: GET /api/customer/gift-ideas?budget=2000&for=men|women|any
 router.get('/gift-ideas', async (req,res)=>{
   const budget=Number(req.query.budget);

@@ -100,8 +100,29 @@ async function stageEmail(stage, row, items, checkoutUrl) {
   };
 }
 
+// Reminders only go out in the customer's daytime (India time by default) so nobody is buzzed at night.
+function withinSendWindow(now = new Date()) {
+  const start = Number(process.env.CART_REMINDER_START_HOUR ?? 9);
+  const end = Number(process.env.CART_REMINDER_END_HOUR ?? 21);
+  const hour = Number(new Intl.DateTimeFormat('en-GB', { hour: '2-digit', hour12: false, timeZone: process.env.CART_REMINDER_TZ || 'Asia/Kolkata' }).format(now)) % 24;
+  return hour >= start && hour < end;
+}
+
+// Opt-out support (users.cart_reminders, migration 20261201_001). Cached; absent column means everyone is eligible.
+let optOutColumn = null;
+async function hasOptOutColumn() {
+  if (optOutColumn !== null) return optOutColumn;
+  try {
+    const { rows } = await pool.query(`SELECT 1 FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'cart_reminders'`);
+    optOutColumn = rows.length > 0;
+  } catch { optOutColumn = false; }
+  return optOutColumn;
+}
+
 async function runAbandonedCartSweep() {
   let sent = 0;
+  if (!withinSendWindow()) return 0;
+  const optOutFilter = (await hasOptOutColumn()) ? 'AND u.cart_reminders IS NOT FALSE' : '';
 
   for (const { stage, hours } of STAGES) {
     const { rows: staleCarts } = await pool.query(
@@ -109,7 +130,8 @@ async function runAbandonedCartSweep() {
        FROM cart_items ci
        JOIN users u ON u.id = ci.user_id
        WHERE ci.abandoned_stage = $1
-         AND ci.updated_at < NOW() - ($2 || ' hours')::interval`,
+         AND ci.updated_at < NOW() - ($2 || ' hours')::interval
+         ${optOutFilter}`,
       [stage - 1, hours]
     );
 
@@ -130,7 +152,8 @@ async function runAbandonedCartSweep() {
       createNotification(row.user_id, {
         type: 'abandoned_cart',
         title: stage === 3 ? 'A 10% off code is waiting for you at checkout' : 'You left something in your bag',
-        link: '/checkout'
+        body: items.length ? `${items[0].name}${items.length > 1 ? ` + ${items.length - 1} more` : ''} — tap to pick up where you left off.` : null,
+        link: '/cart'
       });
       sent += 1;
     }
