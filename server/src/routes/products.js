@@ -187,6 +187,16 @@ router.post('/', auth, admin, async (req, res) => {
       return res.status(400).json({ message: 'name, category, size, price and image are required' });
     }
 
+    if (!Number.isFinite(Number(price)) || Number(price) <= 0) {
+      return res.status(400).json({ message: 'Price must be a number greater than 0' });
+    }
+    if (old_price && (!Number.isFinite(Number(old_price)) || Number(old_price) < 0)) {
+      return res.status(400).json({ message: 'Old price must be a valid number' });
+    }
+    if (!Number.isInteger(Number(stock)) || Number(stock) < 0) {
+      return res.status(400).json({ message: 'Stock must be a whole number, 0 or more' });
+    }
+
     const { rows } = await pool.query(
       `INSERT INTO products
         (name, description, category, gender, size, condition, price, old_price, image, images, stock, color, fit, video, meta_title, meta_description, material, care_instructions, model_details)
@@ -229,7 +239,24 @@ router.patch('/:id', auth, admin, async (req, res) => {
     if (req.body.early_access_tier && !isTierKey(req.body.early_access_tier)) {
       return res.status(400).json({ message: 'Unknown member tier' });
     }
+    if (req.body.price !== undefined && (!Number.isFinite(Number(req.body.price)) || Number(req.body.price) <= 0)) {
+      return res.status(400).json({ message: 'Price must be a number greater than 0' });
+    }
+    if (req.body.old_price != null && req.body.old_price !== '' && (!Number.isFinite(Number(req.body.old_price)) || Number(req.body.old_price) < 0)) {
+      return res.status(400).json({ message: 'Old price must be a valid number' });
+    }
+    // For products with size/colour variants the variant rows ARE the stock. Writing an aggregate
+    // number from a stale edit form would desync it (and can overwrite stock sold in the meantime).
+    let skipStock = false;
+    if (req.body.stock !== undefined) {
+      if (!Number.isInteger(Number(req.body.stock)) || Number(req.body.stock) < 0) {
+        return res.status(400).json({ message: 'Stock must be a whole number, 0 or more' });
+      }
+      const hasVariants = await pool.query('SELECT 1 FROM product_variants WHERE product_id = $1 LIMIT 1', [req.params.id]);
+      skipStock = hasVariants.rows.length > 0;
+    }
     for (const field of fields) {
+      if (field === 'stock' && skipStock) continue;
       if (req.body[field] !== undefined) {
         let value = req.body[field];
         if (['model_height_cm', 'fabric_gsm'].includes(field)) value = cleanInt(value, field === 'fabric_gsm' ? 50 : 100, field === 'fabric_gsm' ? 1000 : 250);
@@ -286,6 +313,9 @@ router.delete('/:id', auth, admin, async (req, res) => {
     res.json({ success: true });
   } catch (e) {
     console.error('DELETE /products/:id failed:', e);
+    if (e.code === '23503') {
+      return res.status(409).json({ message: 'This product appears in existing orders or carts and cannot be deleted. Set its stock to 0 to hide it from sale instead.' });
+    }
     res.status(500).json({ message: 'Unable to delete product' });
   }
 });

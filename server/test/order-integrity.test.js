@@ -38,3 +38,10 @@ test('auth: 2FA pre-token is not a session, admin role is re-checked, Google can
   assert.match(a, /email_verified !== true/);
   assert.match(a, /user\.role !== 'customer'/);
 });
+
+test('admin product edits validate price/stock, protect variant stock and explain blocked deletes', () => {
+  const p = readFileSync(new URL('../src/routes/products.js', import.meta.url), 'utf8');
+  assert.match(p, /Price must be a number greater than 0/);
+  assert.match(p, /skipStock/);
+  assert.match(p, /e\.code === '23503'/);
+});
