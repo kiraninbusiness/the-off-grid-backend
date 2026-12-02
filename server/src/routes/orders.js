@@ -13,6 +13,8 @@ import { deliveredSpend } from '../services/clubSpend.js';
 import { packagingFee, cleanGiftMessage } from '../services/premium.js';
 import { tierFor } from '../services/club.js';
 import { estimateDelivery } from '../services/deliveryEstimate.js';
+import { normalizePhone, generateOtp, hashOtp, otpMatches, otpConfigured, sendOtpSms, OTP_TTL_MS, OTP_MAX_ATTEMPTS } from '../services/otp.js';
+import { otpLimiter } from '../middleware/rateLimiters.js';
 
 const router = Router();
 
@@ -217,6 +219,24 @@ router.post('/create', auth, async (req, res) => {
 
   if (!cleanShipping.name || !/^\d{10}$/.test(cleanShipping.phone) || !/^\S+@\S+\.\S+$/.test(cleanShipping.email) || !cleanShipping.address || !cleanShipping.city || !cleanShipping.state || !/^\d{6}$/.test(cleanShipping.pincode)) {
     return res.status(400).json({ message: 'Please provide valid delivery details.' });
+  }
+
+  if (payment_method === 'cod' && await codConfirmationRequired(req.user.id)) {
+    const phone = normalizePhone(cleanShipping.phone);
+    const code = String(req.body.codOtp ?? '').trim();
+    if (!code) {
+      return res.status(428).json({ code: 'cod_otp_required', message: 'Please confirm your phone number to place a Cash on Delivery order.' });
+    }
+    const key = `cod:${phone}`;
+    const row = phone ? (await pool.query('SELECT code_hash, expires_at, attempts FROM otp_codes WHERE phone = $1', [key])).rows[0] : null;
+    if (!row || new Date(row.expires_at).getTime() < Date.now() || row.attempts >= OTP_MAX_ATTEMPTS) {
+      return res.status(428).json({ code: 'cod_otp_required', message: 'That code has expired. Please request a new one.' });
+    }
+    if (!otpMatches(phone, code, row.code_hash, process.env.JWT_SECRET)) {
+      await pool.query('UPDATE otp_codes SET attempts = attempts + 1 WHERE phone = $1', [key]);
+      return res.status(428).json({ code: 'cod_otp_required', message: 'That code is not correct.' });
+    }
+    await pool.query('DELETE FROM otp_codes WHERE phone = $1', [key]);
   }
 
   /*
@@ -774,6 +794,54 @@ router.post('/create', auth, async (req, res) => {
   }
 });
 
+
+/*
+  CASH-ON-DELIVERY PHONE CONFIRMATION
+  COD orders are the ones that get refused at the door. Before a COD order is accepted we confirm the
+  delivery phone with a one-time code. COD_OTP env: 'new' (default) = only customers with no earlier
+  delivered COD order, 'always' = every COD order, 'off' = never. If SMS is not configured nothing is
+  ever blocked.
+*/
+async function codConfirmationRequired(userId) {
+  const mode = String(process.env.COD_OTP || 'new').toLowerCase();
+  if (mode === 'off' || !otpConfigured()) return false;
+  if (mode === 'always') return true;
+  const { rows } = await pool.query(
+    `SELECT 1 FROM orders WHERE user_id = $1 AND payment_method = 'cod' AND status = 'delivered' LIMIT 1`, [userId]);
+  return rows.length === 0;
+}
+
+// POST /api/orders/cod-otp/request { phone } — texts a code to the delivery phone.
+router.post('/cod-otp/request', auth, otpLimiter, async (req, res) => {
+  if (!otpConfigured()) return res.status(503).json({ message: 'Phone confirmation is not available' });
+  const phone = normalizePhone(req.body?.phone);
+  if (!phone) return res.status(400).json({ message: 'Enter a valid 10-digit Indian mobile number' });
+  const key = `cod:${phone}`;
+  try {
+    const prev = (await pool.query('SELECT last_sent_at, requests_in_hour, window_start FROM otp_codes WHERE phone = $1', [key])).rows[0];
+    if (prev) {
+      const sinceLast = Date.now() - new Date(prev.last_sent_at).getTime();
+      const windowFresh = Date.now() - new Date(prev.window_start).getTime() < 60 * 60 * 1000;
+      if (sinceLast < 30 * 1000) return res.status(429).json({ message: 'Please wait 30 seconds before asking for another code.' });
+      if (windowFresh && prev.requests_in_hour >= 5) return res.status(429).json({ message: 'Too many codes requested for this number. Try again in an hour.' });
+    }
+    const code = generateOtp();
+    await pool.query(
+      `INSERT INTO otp_codes (phone, code_hash, expires_at, attempts, requests_in_hour, window_start, last_sent_at)
+       VALUES ($1,$2,$3,0,1,NOW(),NOW())
+       ON CONFLICT (phone) DO UPDATE SET
+         code_hash = EXCLUDED.code_hash, expires_at = EXCLUDED.expires_at, attempts = 0, last_sent_at = NOW(),
+         requests_in_hour = CASE WHEN NOW() - otp_codes.window_start < INTERVAL '1 hour' THEN otp_codes.requests_in_hour + 1 ELSE 1 END,
+         window_start = CASE WHEN NOW() - otp_codes.window_start < INTERVAL '1 hour' THEN otp_codes.window_start ELSE NOW() END`,
+      [key, hashOtp(phone, code, process.env.JWT_SECRET), new Date(Date.now() + OTP_TTL_MS)]
+    );
+    await sendOtpSms(phone, code);
+    res.json({ ok: true, expires_in: Math.round(OTP_TTL_MS / 1000) });
+  } catch (e) {
+    console.error('COD OTP REQUEST ERROR:', e.message);
+    res.status(502).json({ message: 'Could not send the code. Please try again.' });
+  }
+});
 
 /*
   STALE UNPAID ONLINE ORDERS

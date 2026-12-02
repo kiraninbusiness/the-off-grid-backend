@@ -59,3 +59,11 @@ test('bulk product import validates everything before writing, in one transactio
   assert.match(p, /Nothing was imported/);
   assert.match(p, /already in your catalogue/);
 });
+
+test('COD orders confirm the delivery phone by SMS code unless disabled or SMS is not configured', () => {
+  const o = readFileSync(new URL('../src/routes/orders.js', import.meta.url), 'utf8');
+  assert.match(o, /codConfirmationRequired/);
+  assert.match(o, /router\.post\('\/cod-otp\/request', auth, otpLimiter/);
+  assert.match(o, /status\(428\)/);
+  assert.match(o, /if \(mode === 'off' \|\| !otpConfigured\(\)\) return false/);
+});
