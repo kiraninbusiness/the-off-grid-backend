@@ -52,3 +52,10 @@ test('verified buyers earn review points once per product', () => {
   assert.match(r, /review_\$\{Number\(productId\)\}/);
   assert.match(r, /pg_advisory_xact_lock/);
 });
+
+test('bulk product import validates everything before writing, in one transaction', () => {
+  const p = readFileSync(new URL('../src/routes/products.js', import.meta.url), 'utf8');
+  assert.match(p, /router\.post\('\/bulk', auth, admin/);
+  assert.match(p, /Nothing was imported/);
+  assert.match(p, /already in your catalogue/);
+});

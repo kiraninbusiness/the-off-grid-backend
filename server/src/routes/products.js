@@ -240,6 +240,81 @@ router.post('/', auth, admin, async (req, res) => {
   }
 });
 
+// POST /api/products/bulk — import many products at once (admin only).
+// Body: { rows: [...], dryRun?: boolean }. Everything is validated first; if ANY row is invalid
+// nothing is written. Products whose name+category already exist are skipped, so re-uploading
+// the same sheet is safe.
+router.post('/bulk', auth, admin, async (req, res) => {
+  const rows = Array.isArray(req.body?.rows) ? req.body.rows : null;
+  if (!rows || !rows.length) return res.status(400).json({ message: 'Send a list of products in "rows"' });
+  if (rows.length > 200) return res.status(400).json({ message: 'Import at most 200 products at a time' });
+  const text = (v, max) => String(v ?? '').trim().slice(0, max);
+  const results = [];
+  const clean = [];
+  const seen = new Set();
+  try {
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i] || {};
+      const errors = [];
+      const name = text(r.name, 200), category = text(r.category, 80), size = text(r.size, 80), image = text(r.image, 1000);
+      const price = Number(r.price);
+      const oldPrice = r.old_price === undefined || r.old_price === null || String(r.old_price).trim() === '' ? null : Number(r.old_price);
+      const stock = r.stock === undefined || String(r.stock).trim() === '' ? 1 : Number(r.stock);
+      if (!name) errors.push('name is required');
+      if (!category) errors.push('category is required');
+      if (!size) errors.push('size is required (e.g. S/M/L/XL)');
+      if (!Number.isFinite(price) || price <= 0) errors.push('price must be greater than 0');
+      if (oldPrice !== null && (!Number.isFinite(oldPrice) || oldPrice < 0)) errors.push('old_price must be a number');
+      if (!Number.isInteger(stock) || stock < 0) errors.push('stock must be a whole number, 0 or more');
+      if (!/^https?:\/\/\S+$/i.test(image) && !/^\/\S+$/.test(image)) errors.push('image must be a link starting with https://');
+      const key = `${name.toLowerCase()}|${category.toLowerCase()}`;
+      let status = errors.length ? 'error' : 'ok';
+      if (!errors.length) {
+        if (seen.has(key)) { status = 'skipped'; errors.push('duplicate of an earlier row in this file'); }
+        else {
+          seen.add(key);
+          const exists = await pool.query('SELECT 1 FROM products WHERE LOWER(name) = LOWER($1) AND LOWER(category) = LOWER($2) LIMIT 1', [name, category]);
+          if (exists.rows.length) { status = 'skipped'; errors.push('already in your catalogue'); }
+        }
+      }
+      results.push({ row: i + 1, name, status, errors });
+      if (status === 'ok') {
+        clean.push([name, text(r.description, 4000), category, text(r.gender, 40) || 'Unisex', size, text(r.condition, 40) || 'New Arrival',
+          price, oldPrice, image, [], stock, text(r.color, 60) || null, text(r.fit, 60) || null, null, null, null,
+          text(r.material, 200) || null, text(r.care_instructions, 400) || null, null]);
+      }
+    }
+    const hasErrors = results.some((x) => x.status === 'error');
+    if (req.body.dryRun || hasErrors || !clean.length) {
+      return res.status(hasErrors ? 400 : 200).json({
+        imported: 0, dryRun: !!req.body.dryRun, results,
+        message: hasErrors ? 'Fix the highlighted rows and try again. Nothing was imported.' : (clean.length ? 'Looks good.' : 'Nothing new to import.')
+      });
+    }
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      for (const v of clean) {
+        const ins = await client.query(
+          `INSERT INTO products
+            (name, description, category, gender, size, condition, price, old_price, image, images, stock, color, fit, video, meta_title, meta_description, material, care_instructions, model_details)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING id`, v);
+        await client.query('UPDATE products SET slug = $1 WHERE id = $2', [slugify(v[0], ins.rows[0].id), ins.rows[0].id]);
+      }
+      await client.query('COMMIT');
+    } catch (e) {
+      try { await client.query('ROLLBACK'); } catch {}
+      throw e;
+    } finally {
+      client.release();
+    }
+    res.status(201).json({ imported: clean.length, results, message: `Imported ${clean.length} product${clean.length === 1 ? '' : 's'}.` });
+  } catch (e) {
+    console.error('POST /products/bulk failed:', e);
+    res.status(500).json({ message: 'Import failed; nothing was saved.' });
+  }
+});
+
 // PATCH /api/products/:id — update (admin only)
 router.patch('/:id', auth, admin, async (req, res) => {
   try {
