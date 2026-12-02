@@ -12,6 +12,7 @@ import { sanitizeText } from '../utils/sanitize.js';
 import { normalizePhone, generateOtp, hashOtp, otpMatches, otpConfigured, sendOtpSms, OTP_TTL_MS, OTP_MAX_ATTEMPTS } from '../services/otp.js';
 
 const router = Router();
+const DUMMY_HASH = bcrypt.hashSync('timing-equalisation', 12);
 const googleClient = process.env.GOOGLE_CLIENT_ID ? new OAuth2Client(process.env.GOOGLE_CLIENT_ID) : null;
 
 const tokenFor = (u) =>
@@ -229,6 +230,8 @@ router.post('/google', async (req, res) => {
     const payload = ticket.getPayload();
     if (!payload?.email) return res.status(400).json({ message: 'Google account has no email' });
 
+    if (payload.email_verified !== true) return res.status(400).json({ message: 'Your Google email address is not verified' });
+
     const email = payload.email.toLowerCase();
     const googleId = payload.sub;
     const name = payload.name || email.split('@')[0];
@@ -238,6 +241,8 @@ router.post('/google', async (req, res) => {
     let user;
     if (existing.rows.length) {
       user = existing.rows[0];
+      // Admin accounts must use password + 2FA; a Google sign-in is never enough for them.
+      if (user.role !== 'customer') return res.status(403).json({ message: 'Please sign in with your email and password.' });
       await pool.query('UPDATE users SET google_id = $1 WHERE id = $2 AND google_id IS NULL', [googleId, user.id]);
     } else {
       const randomPassword = crypto.randomBytes(32).toString('hex');
@@ -275,13 +280,13 @@ router.post('/login', async (req, res) => {
 
     const u = rows[0];
 
-    if (
-      !u ||
-      !(await bcrypt.compare(
-        password || '',
-        u.password_hash
-      ))
-    ) {
+    // Always run one bcrypt comparison so response time doesn't reveal whether the email exists.
+    const passwordOk = await bcrypt.compare(
+      String(password || ''),
+      u?.password_hash || DUMMY_HASH
+    );
+
+    if (!u || !passwordOk) {
 
       logLoginAttempt(email?.toLowerCase(), false, req.ip);
       return res.status(401).json({

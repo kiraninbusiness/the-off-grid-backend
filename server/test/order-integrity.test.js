@@ -29,3 +29,12 @@ test('returns: overlapping requests, double restock and bad exchange sizes are b
   assert.match(r, /is not an available size for this product/);
   assert.match(r, /REFUND MONEY MOVED BUT DB UPDATE FAILED/);
 });
+
+test('auth: 2FA pre-token is not a session, admin role is re-checked, Google cannot sign into admin', () => {
+  const m = readFileSync(new URL('../src/middleware/auth.js', import.meta.url), 'utf8');
+  const a = readFileSync(new URL('../src/routes/auth.js', import.meta.url), 'utf8');
+  assert.match(m, /payload\.stage/);
+  assert.match(m, /SELECT role FROM users WHERE id/);
+  assert.match(a, /email_verified !== true/);
+  assert.match(a, /user\.role !== 'customer'/);
+});
