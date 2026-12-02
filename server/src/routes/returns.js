@@ -91,7 +91,7 @@ router.post('/', auth, async (req, res) => {
     const existing = await client.query(
       `SELECT id FROM returns
        WHERE order_id = $1 AND user_id = $2
-         AND (order_item_id = $3 OR ($3::int IS NULL AND order_item_id IS NULL))
+         AND ($3::int IS NULL OR order_item_id IS NULL OR order_item_id = $3)
          AND status NOT IN ('rejected')
        LIMIT 1`,
       [order.id, req.user.id, order_item_id == null ? null : Number(order_item_id)]
@@ -149,6 +149,9 @@ router.get('/', auth, admin, async (req, res) => {
 router.patch('/:id', auth, admin, async (req, res) => {
   const allowedStatuses = ['requested', 'approved', 'rejected', 'received', 'refunded', 'exchanged'];
   const { status, admin_notes, refund_amount } = req.body;
+  if (refund_amount !== undefined && refund_amount !== null && (!Number.isSafeInteger(Number(refund_amount)) || Number(refund_amount) < 0)) {
+    return res.status(400).json({ message: 'Refund amount must be a whole number of rupees (0 or more)' });
+  }
 
   if (status && !allowedStatuses.includes(status)) {
     return res.status(400).json({ message: 'Invalid status' });
@@ -183,7 +186,10 @@ router.patch('/:id', auth, admin, async (req, res) => {
     }
 
     // RECEIVED — automatically restock whatever came back.
-    if (status === 'received' && current.status !== 'received') {
+    const alreadyRestocked = status === 'received'
+      ? (await client.query(`SELECT 1 FROM stock_movements WHERE reason = 'return_received' AND reference = $1 LIMIT 1`, [`return #${current.id}`])).rows.length > 0
+      : false;
+    if (status === 'received' && current.status !== 'received' && !alreadyRestocked) {
       const items = await relevantOrderItems(client, current);
       for (const item of items) {
         await client.query('UPDATE products SET stock = stock + $1 WHERE id = $2', [item.quantity, item.product_id]);
@@ -223,6 +229,13 @@ router.patch('/:id', auth, admin, async (req, res) => {
         [original.product_id, targetSize, targetColor]
       );
       const variant = variantResult.rows[0];
+      if (!variant) {
+        const hasVariants = await client.query('SELECT 1 FROM product_variants WHERE product_id = $1 LIMIT 1', [original.product_id]);
+        if (hasVariants.rows.length) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({ message: `${targetSize}${targetColor ? ' / ' + targetColor : ''} is not an available size for this product` });
+        }
+      }
 
       if (variant) {
         if (Number(variant.stock) < Number(original.quantity)) {
@@ -328,6 +341,7 @@ router.post('/:id/refund', auth, admin, async (req, res) => {
   }
 
   const client = await pool.connect();
+  let refund = null;
   try {
     await client.query('BEGIN');
 
@@ -397,7 +411,7 @@ router.post('/:id/refund', auth, admin, async (req, res) => {
       key_secret: process.env.RAZORPAY_KEY_SECRET
     });
 
-    const refund = await rzp.payments.refund(order.razorpay_payment_id, {
+    refund = await rzp.payments.refund(order.razorpay_payment_id, {
       amount: Math.round(amount * 100),
       speed: 'optimum',
       notes: { return_id: String(ret.id), order_id: String(order.id), purpose: 'the_off_grid_return' }
@@ -471,6 +485,11 @@ router.post('/:id/refund', auth, admin, async (req, res) => {
     res.json(updated.rows[0]);
   } catch (e) {
     try { await client.query('ROLLBACK'); } catch {}
+    if (refund) {
+      // Razorpay already moved the money but our records did not save. Do NOT retry blindly.
+      console.error(`REFUND MONEY MOVED BUT DB UPDATE FAILED: return ${req.params.id}, razorpay_refund_id ${refund.id}:`, e.message);
+      return res.status(500).json({ message: `Razorpay refund ${refund.id} was created, but saving it failed. Do not retry; record it manually.` });
+    }
     console.error('REFUND ERROR:', e.message);
     res.status(500).json({ message: e.error?.description || 'Could not process refund through Razorpay' });
   } finally {

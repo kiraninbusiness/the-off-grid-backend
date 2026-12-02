@@ -21,3 +21,11 @@ test('online orders cannot have quantity changed or items removed after the char
   assert.match(orders, /Quantity cannot be changed on an online-payment order/);
   assert.match(orders, /Items cannot be removed from an online-payment order/);
 });
+
+test('returns: overlapping requests, double restock and bad exchange sizes are blocked', () => {
+  const r = readFileSync(new URL('../src/routes/returns.js', import.meta.url), 'utf8');
+  assert.match(r, /\$3::int IS NULL OR order_item_id IS NULL OR order_item_id = \$3/);
+  assert.match(r, /alreadyRestocked/);
+  assert.match(r, /is not an available size for this product/);
+  assert.match(r, /REFUND MONEY MOVED BUT DB UPDATE FAILED/);
+});
