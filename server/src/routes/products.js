@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { pool } from '../db.js';
 import { auth, admin } from '../middleware/auth.js';
 import { notifyRestock } from './variants.js';
+import { fuzzyMatches } from '../services/fuzzy.js';
 import { sendEmail, priceDropEmail } from '../services/email.js';
 import { createNotification } from '../services/notifications.js';
 import { logAdminAction } from '../services/auditLog.js';
@@ -60,8 +61,22 @@ router.get('/', async (req, res) => {
       where.push(`LOWER(fit) = LOWER($${values.length})`);
     }
     if (q) {
-      values.push(`%${q}%`);
-      where.push(`(name ILIKE $${values.length} OR description ILIKE $${values.length} OR category ILIKE $${values.length})`);
+      const term = String(q).slice(0, 80);
+      const pattern = `%${term}%`;
+      // Typo tolerance: if nothing matches as typed, look for close spellings ("hodie" -> hoodies).
+      const exact = await pool.query(
+        `SELECT 1 FROM products WHERE name ILIKE $1 OR description ILIKE $1 OR category ILIKE $1 LIMIT 1`, [pattern]);
+      if (exact.rows.length) {
+        values.push(pattern);
+        where.push(`(name ILIKE $${values.length} OR description ILIKE $${values.length} OR category ILIKE $${values.length})`);
+      } else {
+        const all = await pool.query(`SELECT id, name, category, color, fit, gender, material FROM products`);
+        const ids = all.rows
+          .filter((p) => fuzzyMatches([p.name, p.category, p.color, p.fit, p.gender, p.material].filter(Boolean).join(' '), term))
+          .map((p) => p.id);
+        values.push(ids);
+        where.push(`id = ANY($${values.length}::int[])`);
+      }
     }
     if (min) {
       values.push(Number(min));
