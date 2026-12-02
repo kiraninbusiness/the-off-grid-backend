@@ -67,3 +67,11 @@ test('COD orders confirm the delivery phone by SMS code unless disabled or SMS i
   assert.match(o, /status\(428\)/);
   assert.match(o, /if \(mode === 'off' \|\| !otpConfigured\(\)\) return false/);
 });
+
+test('app-only coupons are enforced on validate and order creation, and hidden from web offer lists', () => {
+  const c = readFileSync(new URL('../src/routes/coupons.js', import.meta.url), 'utf8');
+  const o = readFileSync(new URL('../src/routes/orders.js', import.meta.url), 'utf8');
+  assert.match(c, /coupon\.app_only && !viaApp/);
+  assert.match(c, /!c\.app_only \|\| isAppRequest\(req\)/);
+  assert.match(o, /isAppRequest\(req\)/);
+});

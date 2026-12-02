@@ -4,7 +4,7 @@ import Razorpay from 'razorpay';
 import crypto from 'crypto';
 import { pool } from '../db.js';
 import { auth, admin } from '../middleware/auth.js';
-import { checkCoupon } from './coupons.js';
+import { checkCoupon, isAppRequest } from './coupons.js';
 import { sendEmail, orderConfirmationEmail, orderStatusEmail } from '../services/email.js';
 import { logStockMovement } from './variants.js';
 import { createNotification } from '../services/notifications.js';
@@ -467,7 +467,8 @@ router.post('/create', auth, async (req, res) => {
         { query: (...args) => client.query(...args) },
         normalizedCode,
         subtotal,
-        req.user.id
+        req.user.id,
+        isAppRequest(req)
       );
 
       if (!check.ok) {
