@@ -233,6 +233,8 @@ export async function notifyRestock(productId, variantId = null, { wishlist = fa
   const { subject, html } = backInStockEmail(product.rows[0].name, url, variantLabel);
 
   for (const alert of alerts.rows) {
+   // One failing email must not stop everyone after them from being told (failed ones stay un-notified to retry).
+   try {
     await sendEmail({ to: alert.email, subject, html });
     await pool.query('UPDATE stock_alerts SET notified = TRUE WHERE id = $1', [alert.id]);
 
@@ -247,6 +249,9 @@ export async function notifyRestock(productId, variantId = null, { wishlist = fa
         link: `/product/${productId}`
       });
     }
+   } catch (e) {
+    console.error(`back-in-stock notify failed for alert ${alert.id}:`, e.message);
+   }
   }
 }
 

@@ -385,13 +385,18 @@ async function notifyPriceDrop(product, oldPrice) {
   const url = `${process.env.FRONTEND_URL || 'http://localhost:5173'}/product/${product.id}`;
 
   for (const w of wishlisters) {
-    const { subject, html } = priceDropEmail(product.name, w.last_known_price, product.price, url, product.image);
-    await sendEmail({ to: w.email, subject, html });
-    await pool.query('UPDATE wishlist_items SET last_known_price = $1 WHERE id = $2', [product.price, w.id]);
-    createNotification(w.user_id, {
-      type: 'price_drop',
-      title: `Price drop: ${product.name} is now ₹${product.price}`,
-      link: `/product/${product.id}`
-    });
+    // One failing email must not stop everyone after them from being told.
+    try {
+      const { subject, html } = priceDropEmail(product.name, w.last_known_price, product.price, url, product.image);
+      await pool.query('UPDATE wishlist_items SET last_known_price = $1 WHERE id = $2', [product.price, w.id]);
+      createNotification(w.user_id, {
+        type: 'price_drop',
+        title: `Price drop: ${product.name} is now ₹${product.price}`,
+        link: `/product/${product.id}`
+      });
+      await sendEmail({ to: w.email, subject, html });
+    } catch (e) {
+      console.error(`price-drop notify failed for wishlist ${w.id}:`, e.message);
+    }
   }
 }
