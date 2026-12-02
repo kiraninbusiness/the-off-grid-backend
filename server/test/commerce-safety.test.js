@@ -60,7 +60,9 @@ test('cart merge and quantity safeguards remain wired into API and reviewed migr
   assert.match(cartRoute, /cart_merge_requests/);
   assert.match(cartRoute, /ON CONFLICT \(user_id, request_id\) DO NOTHING/);
   assert.match(cartRoute, /mode === 'increment'/);
-  assert.ok(cartRoute.includes("WHERE ($6 <> 'increment' OR cart_items.quantity < $7)"));
+  // Cap on the resulting quantity (both max-per-line and available stock) for increment and set modes.
+  assert.match(cartRoute, /END <= \$8\s+AND CASE WHEN \$6 = 'increment'[\s\S]*?END <= \$7/);
+  assert.match(cartRoute, /WHERE \$3 <= \$8/);
   assert.match(migration, /CREATE TABLE IF NOT EXISTS public\.cart_merge_requests/);
   assert.doesNotMatch(db, /CREATE TABLE|ALTER TABLE|DELETE FROM|UPDATE public\./i);
 });
