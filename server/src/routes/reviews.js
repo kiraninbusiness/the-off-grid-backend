@@ -115,6 +115,7 @@ router.post('/:reviewId/helpful', auth, async (req, res) => {
 });
 
 // POST a review — one per user per product. Editing re-submits (upsert).
+const REVIEW_POINTS = 25; // ₹25 of loyalty value for the first review of each purchased product
 router.post('/:productId', auth, async (req, res) => {
   const { productId } = req.params;
   const { rating, comment = '', fit_feedback = null } = req.body;
@@ -167,8 +168,32 @@ router.post('/:productId', auth, async (req, res) => {
     }
   }
 
+  // Thank verified buyers with points, once per product (the ledger entry is the record).
+  let pointsAwarded = 0;
+  if (verifiedPurchase) {
+    const reason = `review_${Number(productId)}`;
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`${req.user.id}:${reason}`]);
+      const done = await client.query('SELECT 1 FROM points_ledger WHERE user_id = $1 AND reason = $2 LIMIT 1', [req.user.id, reason]);
+      if (!done.rows.length) {
+        await client.query('UPDATE users SET loyalty_points = loyalty_points + $1 WHERE id = $2', [REVIEW_POINTS, req.user.id]);
+        await client.query(`INSERT INTO points_ledger (user_id, delta, reason) VALUES ($1, $2, $3)`, [req.user.id, REVIEW_POINTS, reason]);
+        pointsAwarded = REVIEW_POINTS;
+      }
+      await client.query('COMMIT');
+    } catch (e) {
+      try { await client.query('ROLLBACK'); } catch {}
+      console.error('review points failed:', e.message);
+    } finally {
+      client.release();
+    }
+  }
+
   res.status(201).json({
     ...rows[0],
+    points_awarded: pointsAwarded,
     photos_pending: photoResult.skip ? 0 : photoResult.urls.length,
     user_name: req.user.name || 'You'
   });

@@ -45,3 +45,10 @@ test('admin product edits validate price/stock, protect variant stock and explai
   assert.match(p, /skipStock/);
   assert.match(p, /e\.code === '23503'/);
 });
+
+test('verified buyers earn review points once per product', () => {
+  const r = readFileSync(new URL('../src/routes/reviews.js', import.meta.url), 'utf8');
+  assert.match(r, /REVIEW_POINTS/);
+  assert.match(r, /review_\$\{Number\(productId\)\}/);
+  assert.match(r, /pg_advisory_xact_lock/);
+});
