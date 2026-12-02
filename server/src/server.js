@@ -7,7 +7,7 @@ import { fileURLToPath } from 'url';
 import {initDb} from './db.js';
 import auth from './routes/auth.js';
 import products from './routes/products.js';
-import orders from './routes/orders.js';
+import orders, { startStaleOrderScheduler } from './routes/orders.js';
 import reviews from './routes/reviews.js';
 import coupons from './routes/coupons.js';
 import newsletter from './routes/newsletter.js';
@@ -163,5 +163,5 @@ app.use((err, req, res, next) => {
 });
 
 const port=process.env.PORT||5000;
-initDb().then(()=>app.listen(port,()=>{console.log(`API running on http://localhost:${port}`);startAbandonedCartScheduler();startCampaignScheduler();}))
+initDb().then(()=>app.listen(port,()=>{console.log(`API running on http://localhost:${port}`);startAbandonedCartScheduler();startStaleOrderScheduler();startCampaignScheduler();}))
 .catch(e=>{console.error(e);process.exit(1)});

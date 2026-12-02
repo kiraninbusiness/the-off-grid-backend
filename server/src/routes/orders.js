@@ -241,6 +241,35 @@ router.post('/create', auth, async (req, res) => {
     await client.query('BEGIN');
 
     /*
+      DUPLICATE ORDER GUARD
+      A double-tap, a retry after a dropped response, or a second tab can
+      submit the same bag twice. Serialise per customer, and if an identical
+      order (same method, same lines) was placed in the last 2 minutes and is
+      still live, hand that order back instead of reserving stock again.
+    */
+    await client.query('SELECT pg_advisory_xact_lock($1)', [Number(req.user.id)]);
+    const wantedSig = items
+      .map((i) => `${Number(i.productId)}|${String(i.selectedSize || '').trim().toLowerCase()}|${String(i.selectedColor || '').trim().toLowerCase()}|${Number(i.quantity)}`)
+      .sort().join(',');
+    const recent = await client.query(
+      `SELECT o.*, (
+         SELECT string_agg(oi.product_id || '|' || lower(COALESCE(oi.selected_size,'')) || '|' || lower(COALESCE(oi.selected_color,'')) || '|' || oi.quantity, ',')
+         FROM order_items oi WHERE oi.order_id = o.id
+       ) AS _sig
+       FROM orders o
+       WHERE o.user_id = $1 AND o.payment_method = $2 AND o.status <> 'cancelled'
+         AND o.created_at > NOW() - INTERVAL '2 minutes'
+       ORDER BY o.created_at DESC LIMIT 5`,
+      [req.user.id, payment_method]
+    );
+    const dupe = recent.rows.find((r) => r._sig && r._sig.split(',').sort().join(',') === wantedSig && (payment_method === 'cod' || r.razorpay_order_id));
+    if (dupe) {
+      await client.query('ROLLBACK');
+      delete dupe._sig;
+      return res.status(200).json({ order: dupe, duplicate: true });
+    }
+
+    /*
       GET PRODUCTS AND LOCK THEIR ROWS
       This prevents stock problems when multiple
       customers try to buy the same product.
@@ -743,6 +772,66 @@ router.post('/create', auth, async (req, res) => {
   } finally {
     client.release();
   }
+});
+
+
+/*
+  STALE UNPAID ONLINE ORDERS
+  An online order reserves stock, points, coupon and gift-card balance the
+  moment it is created. If the customer closes the app or tab before paying,
+  nothing ever calls payment-cancel, so that stock stays locked. This sweep
+  releases such orders. A late capture is still safe: the Razorpay webhook
+  flags a captured payment on a cancelled order as 'refund_required'.
+*/
+export async function expireStaleOnlineOrders(minutes = Number(process.env.STALE_ONLINE_ORDER_MINUTES) || 30) {
+  const { rows: candidates } = await pool.query(
+    `SELECT id FROM orders
+     WHERE payment_method = 'online' AND payment_status = 'pending' AND status = 'pending'
+       AND razorpay_order_id IS NOT NULL
+       AND created_at < NOW() - ($1 || ' minutes')::interval
+     ORDER BY created_at LIMIT 100`,
+    [String(minutes)]
+  );
+  let expired = 0;
+  for (const { id } of candidates) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const { rows } = await client.query(
+        `SELECT * FROM orders WHERE id = $1 AND payment_method = 'online' AND payment_status = 'pending'
+           AND status = 'pending' FOR UPDATE SKIP LOCKED`,
+        [id]
+      );
+      if (!rows[0]) { await client.query('ROLLBACK'); continue; }
+      await restoreOrderBenefits(client, rows[0]);
+      await client.query(`UPDATE orders SET status = 'cancelled' WHERE id = $1`, [id]);
+      await client.query('COMMIT');
+      expired += 1;
+    } catch (e) {
+      try { await client.query('ROLLBACK'); } catch {}
+      console.error(`Stale order ${id} expiry failed:`, e.message);
+    } finally {
+      client.release();
+    }
+  }
+  return expired;
+}
+
+export function startStaleOrderScheduler() {
+  if (process.env.DISABLE_STALE_ORDER_SWEEP === 'true') return;
+  setInterval(() => {
+    expireStaleOnlineOrders()
+      .then((n) => n && console.log(`Stale-order sweep: released ${n} unpaid online order(s)`))
+      .catch((e) => console.error('Stale-order sweep failed:', e.message));
+  }, 10 * 60 * 1000);
+}
+
+// External scheduler entry point (same x-cron-secret as abandoned-cart cron-send).
+router.post('/expire-stale', async (req, res) => {
+  const secret = process.env.CRON_SECRET;
+  if (!secret) return res.status(503).json({ message: 'CRON_SECRET is not configured on the server' });
+  if (req.headers['x-cron-secret'] !== secret) return res.status(401).json({ message: 'Invalid cron secret' });
+  res.json({ expired: await expireStaleOnlineOrders() });
 });
 
 
@@ -1488,7 +1577,25 @@ router.patch('/:id/items/:itemId', auth, async (req, res) => {
     if (!item) { await client.query('ROLLBACK'); return res.status(404).json({ message: 'Item not found on this order' }); }
 
     const newSize = req.body.selected_size !== undefined ? req.body.selected_size : item.selected_size;
-    const newQuantity = req.body.quantity !== undefined ? Math.max(1, Number(req.body.quantity)) : item.quantity;
+    const newQuantity = req.body.quantity !== undefined ? Number(req.body.quantity) : item.quantity;
+    if (!Number.isSafeInteger(newQuantity) || newQuantity < 1 || newQuantity > 10) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ message: 'Quantity must be between 1 and 10.' });
+    }
+    // The Razorpay charge is fixed when the order is created. Changing the quantity of an
+    // online order would silently under- or over-charge, so it must be cancelled and re-placed.
+    if (order.payment_method === 'online' && newQuantity !== Number(item.quantity)) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ message: 'Quantity cannot be changed on an online-payment order. Please cancel it and place a new order.' });
+    }
+    if (newSize && newSize !== item.selected_size) {
+      const valid = await client.query('SELECT 1 FROM product_variants WHERE product_id = $1 AND size = $2 AND color = $3', [item.product_id, newSize, item.selected_color || '']);
+      const any = await client.query('SELECT 1 FROM product_variants WHERE product_id = $1 LIMIT 1', [item.product_id]);
+      if (any.rows.length && !valid.rows.length) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ message: 'That size is not available for this product.' });
+      }
+    }
     const sizeChanged = newSize !== item.selected_size;
     const quantityDelta = newQuantity - item.quantity;
 
@@ -1568,6 +1675,10 @@ router.delete('/:id/items/:itemId', auth, async (req, res) => {
     const order = orderResult.rows[0];
     if (!order) { await client.query('ROLLBACK'); return res.status(404).json({ message: 'Order not found' }); }
     assertModifiable(order);
+    if (order.payment_method === 'online') {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ message: 'Items cannot be removed from an online-payment order. Please cancel it, or use a return after delivery.' });
+    }
 
     const itemsResult = await client.query('SELECT * FROM order_items WHERE order_id = $1', [order.id]);
     if (itemsResult.rows.length <= 1) {
