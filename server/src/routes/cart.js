@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { pool } from '../db.js';
 import { auth } from '../middleware/auth.js';
+import { hasAbandonedFlag } from '../services/cartSchema.js';
 import { MAX_CART_QUANTITY, isValidCartItem, normalizeMergeItems } from '../services/cartValidation.js';
 
 const router = Router();
@@ -66,9 +67,10 @@ router.put('/item', async (req, res) => {
     return res.status(409).json({ message: availableStock < 1 ? 'This size and colour are out of stock.' : `Only ${availableStock} available for this size and colour.` });
   }
 
+  const flag = await hasAbandonedFlag();
   const { rows } = await pool.query(
-    `INSERT INTO cart_items (user_id, product_id, quantity, selected_size, selected_color, updated_at, abandoned_email_sent)
-     SELECT $1,$2,$3,$4,$5,NOW(),FALSE
+    `INSERT INTO cart_items (user_id, product_id, quantity, selected_size, selected_color, updated_at${flag ? ', abandoned_email_sent' : ''})
+     SELECT $1,$2,$3,$4,$5,NOW()${flag ? ',FALSE' : ''}
      WHERE $3 <= $8
      ON CONFLICT (user_id, product_id, selected_size, selected_color)
      DO UPDATE SET
@@ -76,7 +78,7 @@ router.put('/item', async (req, res) => {
          THEN cart_items.quantity + EXCLUDED.quantity
          ELSE EXCLUDED.quantity
        END,
-       updated_at = NOW(), abandoned_email_sent = FALSE
+       updated_at = NOW()${flag ? ', abandoned_email_sent = FALSE' : ''}
      WHERE CASE WHEN $6 = 'increment'
        THEN cart_items.quantity + EXCLUDED.quantity
        ELSE EXCLUDED.quantity
@@ -144,13 +146,14 @@ router.post('/merge', async (req, res) => {
       }
     }
 
+    const mergeFlag = await hasAbandonedFlag();
     for (const item of items) {
       await client.query(
-        `INSERT INTO cart_items (user_id, product_id, quantity, selected_size, selected_color, updated_at, abandoned_email_sent)
-         VALUES ($1,$2,$3,$4,$5,NOW(),FALSE)
+        `INSERT INTO cart_items (user_id, product_id, quantity, selected_size, selected_color, updated_at${mergeFlag ? ', abandoned_email_sent' : ''})
+         VALUES ($1,$2,$3,$4,$5,NOW()${mergeFlag ? ',FALSE' : ''})
          ON CONFLICT (user_id, product_id, selected_size, selected_color)
          DO UPDATE SET quantity = LEAST(cart_items.quantity + EXCLUDED.quantity, $6),
-                       updated_at = NOW(), abandoned_email_sent = FALSE`,
+                       updated_at = NOW()${mergeFlag ? ', abandoned_email_sent = FALSE' : ''}`,
         [req.user.id, item.id, item.qty, item.selectedSize, item.selectedColor, MAX_CART_QUANTITY]
       );
     }

@@ -86,3 +86,15 @@ test('legacy app builds are not blocked by COD OTP unless opted in', () => {
   assert.match(orders, /COD_OTP_LEGACY_APPS/);
   assert.match(orders, /codConfirmationRequired\(req\.user\.id,\s*req\)/);
 });
+
+test('async route errors reach the error handler instead of crashing the API', () => {
+  const safe = readFileSync(new URL('../src/asyncSafe.js', import.meta.url), 'utf8');
+  assert.match(safe, /out\.catch\(next\)/);
+  assert.match(server, /import '\.\/asyncSafe\.js'/);
+});
+
+test('add to bag does not depend on the optional abandoned_email_sent column', () => {
+  const cart = readFileSync(new URL('../src/routes/cart.js', import.meta.url), 'utf8');
+  assert.match(cart, /hasAbandonedFlag\(\)/);
+  assert.doesNotMatch(cart, /updated_at, abandoned_email_sent\)/);
+});

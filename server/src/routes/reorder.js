@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { pool } from '../db.js';
 import { auth } from '../middleware/auth.js';
+import { hasAbandonedFlag } from '../services/cartSchema.js';
 
 const router = Router();
 const MAX_CART_QUANTITY = 10;
@@ -78,11 +79,12 @@ router.post('/:id/reorder', auth, async (req, res) => {
       const inBag = Number(existing.rows[0]?.quantity || 0);
       const target = Math.min(inBag + l.available, l.in_stock, MAX_CART_QUANTITY);
       if (target <= inBag) { l.status = inBag >= 1 ? 'already_in_bag' : l.status; l.available = 0; continue; }
+      const flag = await hasAbandonedFlag();
       await pool.query(
-        `INSERT INTO cart_items (user_id, product_id, quantity, selected_size, selected_color, updated_at, abandoned_email_sent)
-         VALUES ($1,$2,$3,$4,$5,NOW(),FALSE)
+        `INSERT INTO cart_items (user_id, product_id, quantity, selected_size, selected_color, updated_at${flag ? ', abandoned_email_sent' : ''})
+         VALUES ($1,$2,$3,$4,$5,NOW()${flag ? ',FALSE' : ''})
          ON CONFLICT (user_id, product_id, selected_size, selected_color)
-         DO UPDATE SET quantity = EXCLUDED.quantity, updated_at = NOW(), abandoned_email_sent = FALSE`,
+         DO UPDATE SET quantity = EXCLUDED.quantity, updated_at = NOW()${flag ? ', abandoned_email_sent = FALSE' : ''}`,
         [req.user.id, l.product_id, target, l.selected_size, l.selected_color]);
       l.available = target - inBag;
       added.push(l.order_item_id);
