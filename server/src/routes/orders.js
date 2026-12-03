@@ -145,6 +145,17 @@ export async function awardLoyaltyPoints(client, orderId) {
       );
     }
 
+    // The friend who joined through the code gets a welcome reward too, once, with the same trigger.
+    const FRIEND_BONUS = 50;
+    await client.query(
+      `UPDATE users SET loyalty_points = loyalty_points + $1 WHERE id = $2`,
+      [FRIEND_BONUS, order.user_id]
+    );
+    await client.query(
+      `INSERT INTO points_ledger (user_id, delta, reason, order_id) VALUES ($1, $2, 'referral_welcome', $3)`,
+      [order.user_id, FRIEND_BONUS, orderId]
+    );
+
     await client.query(
       `UPDATE users
        SET referral_bonus_given = TRUE

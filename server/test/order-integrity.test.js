@@ -103,3 +103,11 @@ test('product detail exposes bought_recent only for believable volumes', () => {
   const src = readFileSync(new URL('../src/routes/products.js', import.meta.url), 'utf8');
   assert.match(src, /bought_recent = n >= 5 \? n : null/);
 });
+
+test('referred friend also receives a one-time welcome reward', () => {
+  const src = readFileSync(new URL('../src/routes/orders.js', import.meta.url), 'utf8');
+  assert.match(src, /FRIEND_BONUS = 50/);
+  assert.match(src, /'referral_welcome'/);
+  // same guard as the referrer bonus: only inside the !bonusAlreadyGiven block
+  assert.ok(src.indexOf("'referral_welcome'") > src.indexOf('if (referredBy && !bonusAlreadyGiven)'));
+});
