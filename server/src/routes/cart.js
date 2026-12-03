@@ -70,23 +70,23 @@ router.put('/item', async (req, res) => {
   const flag = await hasAbandonedFlag();
   const { rows } = await pool.query(
     `INSERT INTO cart_items (user_id, product_id, quantity, selected_size, selected_color, updated_at${flag ? ', abandoned_email_sent' : ''})
-     SELECT $1,$2,$3,$4,$5,NOW()${flag ? ',FALSE' : ''}
-     WHERE $3 <= $8
+     SELECT $1::int,$2::int,$3::int,$4::text,$5::text,NOW()${flag ? ',FALSE' : ''}
+     WHERE $3::int <= $8::int
      ON CONFLICT (user_id, product_id, selected_size, selected_color)
      DO UPDATE SET
-       quantity = CASE WHEN $6 = 'increment'
+       quantity = CASE WHEN $6::text = 'increment'
          THEN cart_items.quantity + EXCLUDED.quantity
          ELSE EXCLUDED.quantity
        END,
        updated_at = NOW()${flag ? ', abandoned_email_sent = FALSE' : ''}
-     WHERE CASE WHEN $6 = 'increment'
+     WHERE CASE WHEN $6::text = 'increment'
        THEN cart_items.quantity + EXCLUDED.quantity
        ELSE EXCLUDED.quantity
-     END <= $8
-       AND CASE WHEN $6 = 'increment'
+     END <= $8::int
+       AND CASE WHEN $6::text = 'increment'
          THEN cart_items.quantity + EXCLUDED.quantity
          ELSE EXCLUDED.quantity
-       END <= $7
+       END <= $7::int
      RETURNING *`,
     [req.user.id, productId, quantity, selected_size, selected_color, mode, MAX_CART_QUANTITY, availableStock]
   );
