@@ -98,3 +98,8 @@ test('add to bag does not depend on the optional abandoned_email_sent column', (
   assert.match(cart, /hasAbandonedFlag\(\)/);
   assert.doesNotMatch(cart, /updated_at, abandoned_email_sent\)/);
 });
+
+test('product detail exposes bought_recent only for believable volumes', () => {
+  const src = readFileSync(new URL('../src/routes/products.js', import.meta.url), 'utf8');
+  assert.match(src, /bought_recent = n >= 5 \? n : null/);
+});

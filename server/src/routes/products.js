@@ -172,6 +172,18 @@ router.get('/:id', async (req, res) => {
       [rows[0].id]
     );
     rows[0].customer_photos = photos.rows;
+    // Social proof: units sold in the last 7 days. Only exposed when it is a believable number (5+),
+    // so the app never shows a weak "1 bought" claim.
+    try {
+      const sold = await pool.query(
+        `SELECT COALESCE(SUM(oi.quantity), 0)::int AS n
+           FROM order_items oi JOIN orders o ON o.id = oi.order_id
+          WHERE oi.product_id = $1 AND o.status <> 'cancelled' AND o.created_at > NOW() - INTERVAL '7 days'`,
+        [rows[0].id]
+      );
+      const n = sold.rows[0]?.n || 0;
+      rows[0].bought_recent = n >= 5 ? n : null;
+    } catch (_) { rows[0].bought_recent = null; }
     res.json(rows[0]);
   } catch (e) {
     console.error('GET /products/:id failed:', e);
