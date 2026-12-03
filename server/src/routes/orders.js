@@ -221,7 +221,7 @@ router.post('/create', auth, async (req, res) => {
     return res.status(400).json({ message: 'Please provide valid delivery details.' });
   }
 
-  if (payment_method === 'cod' && await codConfirmationRequired(req.user.id)) {
+  if (payment_method === 'cod' && await codConfirmationRequired(req.user.id, req)) {
     const phone = normalizePhone(cleanShipping.phone);
     const code = String(req.body.codOtp ?? '').trim();
     if (!code) {
@@ -803,9 +803,13 @@ router.post('/create', auth, async (req, res) => {
   delivered COD order, 'always' = every COD order, 'off' = never. If SMS is not configured nothing is
   ever blocked.
 */
-async function codConfirmationRequired(userId) {
+async function codConfirmationRequired(userId, req) {
   const mode = String(process.env.COD_OTP || 'new').toLowerCase();
   if (mode === 'off' || !otpConfigured()) return false;
+  // App builds from before this feature send neither an Origin (browsers do) nor x-client, and cannot
+  // show a code box. Let them through until they update; set COD_OTP_LEGACY_APPS=block to end that.
+  const legacyApp = !req.headers.origin && !req.headers['x-client'];
+  if (legacyApp && String(process.env.COD_OTP_LEGACY_APPS || 'allow').toLowerCase() !== 'block') return false;
   if (mode === 'always') return true;
   const { rows } = await pool.query(
     `SELECT 1 FROM orders WHERE user_id = $1 AND payment_method = 'cod' AND status = 'delivered' LIMIT 1`, [userId]);

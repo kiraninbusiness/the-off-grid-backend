@@ -75,3 +75,14 @@ test('app-only coupons are enforced on validate and order creation, and hidden f
   assert.match(c, /!c\.app_only \|\| isAppRequest\(req\)/);
   assert.match(o, /isAppRequest\(req\)/);
 });
+
+test('app-config route exposes version gates from env', () => {
+  const src = readFileSync(new URL('../src/routes/appConfig.js', import.meta.url), 'utf8');
+  for (const k of ['APP_MIN_VERSION', 'APP_LATEST_VERSION', 'APP_STORE_URL_ANDROID', 'APP_STORE_URL_IOS']) assert.ok(src.includes(k), k);
+  assert.match(server, /app\.use\('\/api\/app-config',\s*appConfig\)/);
+});
+
+test('legacy app builds are not blocked by COD OTP unless opted in', () => {
+  assert.match(orders, /COD_OTP_LEGACY_APPS/);
+  assert.match(orders, /codConfirmationRequired\(req\.user\.id,\s*req\)/);
+});
