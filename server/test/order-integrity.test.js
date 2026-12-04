@@ -145,3 +145,13 @@ test('staff roles: limited permissions, DB re-check, admin-only role management'
   assert.match(adminRoutes, /router\.use\(auth, admin\)/);
   assert.match(adminRoutes, /router\.post\('\/staff'/);
 });
+
+test('WhatsApp updates are opt-in, off without credentials, and never block order updates', async () => {
+  const wa = readFileSync(new URL('../src/services/whatsapp.js', import.meta.url), 'utf8');
+  const orders = readFileSync(new URL('../src/routes/orders.js', import.meta.url), 'utf8');
+  assert.match(wa, /whatsapp_updates/);
+  assert.match(wa, /!whatsappConfigured\(\)/);
+  assert.match(orders, /sendOrderWhatsApp\(updatedOrder, status\);/);
+  // the sender must never throw into the order flow
+  assert.match(wa, /catch \(e\) \{\s*console\.error\('WhatsApp send error:'/);
+});

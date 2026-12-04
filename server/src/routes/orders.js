@@ -1,3 +1,4 @@
+import { sendOrderWhatsApp, hasWhatsappColumn, whatsappConfigured } from '../services/whatsapp.js';
 import { isUpcoming } from '../services/drops.js';
 import { normalizeShipment } from '../services/shipment.js';
 import { Router } from 'express';
@@ -779,6 +780,13 @@ router.post('/create', auth, async (req, res) => {
 
     await client.query('COMMIT');
 
+    // The checkout box "Send order updates on WhatsApp" is the customer's opt-in (ignored if WhatsApp is not set up).
+    if (req.body?.whatsapp_optin === true && whatsappConfigured()) {
+      hasWhatsappColumn()
+        .then((ok) => ok && pool.query('UPDATE users SET whatsapp_updates = TRUE WHERE id = $1', [req.user.id]))
+        .catch((e) => console.error('whatsapp opt-in failed:', e.message));
+    }
+
     // Order confirmation email — fire and forget, never blocks the response
     const emailItems = items.map((item) => ({
       name: byId[Number(item.productId)]?.name || '',
@@ -1471,6 +1479,7 @@ router.patch(
         const { subject, html } = orderStatusEmail(updatedOrder);
         sendEmail({ to: email, subject, html }).catch((e) => console.error('status email failed:', e.message));
       }
+      sendOrderWhatsApp(updatedOrder, status);
       if (updatedOrder.user_id) {
         const displayId = `OG${String(updatedOrder.id).padStart(6, '0')}`;
         const statusCopy = {

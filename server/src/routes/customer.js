@@ -1,3 +1,4 @@
+import { hasWhatsappColumn, whatsappConfigured } from '../services/whatsapp.js';
 import { Router } from 'express';
 import { pool } from '../db.js';
 import { auth } from '../middleware/auth.js';
@@ -105,12 +106,25 @@ router.get('/recommendations', async (req,res)=>{
 // Notification preferences (currently: cart reminders). Needs users.cart_reminders (migration 20261201_001);
 // until it exists the GET reports the default and the PUT answers 503 so the app can keep the choice locally.
 router.get('/preferences', async (req,res)=>{
+  let whatsapp=false,whatsappAvailable=false;
+  try{
+    if(await hasWhatsappColumn()){
+      const w=await pool.query('SELECT whatsapp_updates FROM users WHERE id=$1',[req.user.id]);
+      whatsapp=w.rows[0]?.whatsapp_updates===true;whatsappAvailable=whatsappConfigured();
+    }
+  }catch(e){}
   try{
     const {rows}=await pool.query('SELECT cart_reminders FROM users WHERE id=$1',[req.user.id]);
-    res.json({cart_reminders:rows[0]?.cart_reminders!==false});
-  }catch(e){ res.json({cart_reminders:true,persisted:false}); }
+    res.json({cart_reminders:rows[0]?.cart_reminders!==false,whatsapp_updates:whatsapp,whatsapp_available:whatsappAvailable});
+  }catch(e){ res.json({cart_reminders:true,persisted:false,whatsapp_updates:whatsapp,whatsapp_available:whatsappAvailable}); }
 });
 router.put('/preferences', async (req,res)=>{
+  if(req.body?.whatsapp_updates!==undefined){
+    if(typeof req.body.whatsapp_updates!=='boolean') return res.status(400).json({message:'whatsapp_updates must be true or false'});
+    if(!(await hasWhatsappColumn())) return res.status(503).json({message:'WhatsApp updates are not available yet'});
+    await pool.query('UPDATE users SET whatsapp_updates=$1 WHERE id=$2',[req.body.whatsapp_updates,req.user.id]);
+    if(req.body.cart_reminders===undefined) return res.json({whatsapp_updates:req.body.whatsapp_updates});
+  }
   if(typeof req.body?.cart_reminders!=='boolean') return res.status(400).json({message:'cart_reminders must be true or false'});
   try{
     await pool.query('UPDATE users SET cart_reminders=$1 WHERE id=$2',[req.body.cart_reminders,req.user.id]);
