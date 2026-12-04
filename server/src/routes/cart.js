@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { pool } from '../db.js';
 import { auth } from '../middleware/auth.js';
+import { hasLaunchColumn, DROP_NOT_LIVE_MESSAGE } from '../services/drops.js';
 import { hasAbandonedFlag } from '../services/cartSchema.js';
 import { MAX_CART_QUANTITY, isValidCartItem, normalizeMergeItems } from '../services/cartValidation.js';
 
@@ -45,6 +46,10 @@ router.put('/item', async (req, res) => {
   }
   const product = await pool.query('SELECT id, stock FROM products WHERE id = $1', [productId]);
   if (!product.rows.length) return res.status(404).json({ message: 'Product not found.' });
+  if (await hasLaunchColumn()) {
+    const live = await pool.query('SELECT (launch_at IS NOT NULL AND launch_at > NOW()) AS upcoming FROM products WHERE id = $1', [productId]);
+    if (live.rows[0]?.upcoming) return res.status(409).json({ message: DROP_NOT_LIVE_MESSAGE });
+  }
 
   // Enforce the exact SKU's inventory in the cart API, not just at checkout.
   // Products without configured SKUs continue to use the product-level stock.

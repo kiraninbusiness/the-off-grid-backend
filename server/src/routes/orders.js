@@ -1,3 +1,4 @@
+import { isUpcoming } from '../services/drops.js';
 import { normalizeShipment } from '../services/shipment.js';
 import { Router } from 'express';
 import Razorpay from 'razorpay';
@@ -318,6 +319,11 @@ router.post('/create', auth, async (req, res) => {
     const byId = Object.fromEntries(
       rows.map((p) => [p.id, p])
     );
+
+    // Scheduled drops cannot be bought before their launch time, whatever the app or website shows.
+    for (const p of rows) {
+      if (isUpcoming(p)) throw new Error(`"${p.name}" launches soon and can't be ordered yet.`);
+    }
 
     // Early-access drops can only be bought by members of the right tier until the window ends.
     if (rows.some((p) => p.early_access_until)) {

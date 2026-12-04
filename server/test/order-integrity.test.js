@@ -111,3 +111,13 @@ test('referred friend also receives a one-time welcome reward', () => {
   // same guard as the referrer bonus: only inside the !bonusAlreadyGiven block
   assert.ok(src.indexOf("'referral_welcome'") > src.indexOf('if (referredBy && !bonusAlreadyGiven)'));
 });
+
+test('scheduled drops are enforced server-side and reminders are claimed once', () => {
+  const cart = readFileSync(new URL('../src/routes/cart.js', import.meta.url), 'utf8');
+  const orders = readFileSync(new URL('../src/routes/orders.js', import.meta.url), 'utf8');
+  const drops = readFileSync(new URL('../src/services/drops.js', import.meta.url), 'utf8');
+  assert.match(cart, /DROP_NOT_LIVE_MESSAGE/);
+  assert.match(orders, /isUpcoming\(p\)/);
+  assert.match(drops, /notified_at IS NULL RETURNING 1/);
+  assert.match(server, /app\.use\('\/api\/drops',\s*drops\)/);
+});

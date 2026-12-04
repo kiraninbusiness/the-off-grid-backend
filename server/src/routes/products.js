@@ -16,6 +16,7 @@ const router = Router();
   Query params (all optional): category, gender, color, fit, q (search),
   sort (price_asc | price_high | name | newest), min, max.
 */
+import { hasLaunchColumn } from '../services/drops.js';
 import { earlyAccessInfo, isTierKey } from '../services/club.js';
 import { deliveredSpend, optionalUserId } from '../services/clubSpend.js';
 
@@ -330,7 +331,7 @@ router.post('/bulk', auth, admin, async (req, res) => {
 // PATCH /api/products/:id — update (admin only)
 router.patch('/:id', auth, admin, async (req, res) => {
   try {
-    const fields = ['model_height_cm', 'model_wears_size', 'fabric_gsm', 'fabric_composition', 'early_access_until', 'early_access_tier', 'name', 'description', 'category', 'gender', 'size', 'condition', 'price', 'old_price', 'image', 'images', 'stock', 'color', 'fit', 'video', 'meta_title', 'meta_description', 'slug', 'material', 'care_instructions', 'model_details', 'size_chart'];
+    const fields = ['model_height_cm', 'model_wears_size', 'fabric_gsm', 'fabric_composition', 'early_access_until', 'early_access_tier', 'launch_at', 'name', 'description', 'category', 'gender', 'size', 'condition', 'price', 'old_price', 'image', 'images', 'stock', 'color', 'fit', 'video', 'meta_title', 'meta_description', 'slug', 'material', 'care_instructions', 'model_details', 'size_chart'];
     const sets = [];
     const values = [];
 
@@ -338,6 +339,15 @@ router.patch('/:id', auth, admin, async (req, res) => {
     const wasOut = before.rows.length && Number(before.rows[0].stock) === 0;
     const priceBefore = before.rows.length ? Number(before.rows[0].price) : null;
 
+    if (req.body.launch_at !== undefined) {
+      if (!(await hasLaunchColumn())) {
+        return res.status(503).json({ message: 'Scheduled drops need the latest database update (20261204_001_product_launch.sql). Ask your developer to apply it.' });
+      }
+      if (req.body.launch_at === '') req.body.launch_at = null;
+      if (req.body.launch_at !== null && !Number.isFinite(new Date(req.body.launch_at).getTime())) {
+        return res.status(400).json({ message: 'Launch time must be a valid date and time' });
+      }
+    }
     if (req.body.early_access_tier && !isTierKey(req.body.early_access_tier)) {
       return res.status(400).json({ message: 'Unknown member tier' });
     }

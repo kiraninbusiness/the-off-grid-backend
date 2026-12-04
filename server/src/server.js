@@ -14,6 +14,7 @@ import coupons from './routes/coupons.js';
 import newsletter from './routes/newsletter.js';
 import feeds from './routes/feeds.js';
 import appConfig from './routes/appConfig.js';
+import drops, { startDropScheduler } from './routes/drops.js';
 import qa from './routes/qa.js';
 import reorder from './routes/reorder.js';
 import profile from './routes/profile.js';
@@ -126,6 +127,7 @@ app.use('/api/coupons',coupons);
 app.use('/api/newsletter',newsletter);
 app.use('/api/feeds',feeds);
 app.use('/api/app-config',appConfig);
+app.use('/api/drops',drops);
 app.use('/api/qa',qa);
 app.use('/api/profile',profile);
 app.use('/api/products',variants);
@@ -166,5 +168,5 @@ app.use((err, req, res, next) => {
 });
 
 const port=process.env.PORT||5000;
-initDb().then(()=>app.listen(port,()=>{console.log(`API running on http://localhost:${port}`);startAbandonedCartScheduler();startStaleOrderScheduler();startCampaignScheduler();}))
+initDb().then(()=>app.listen(port,()=>{console.log(`API running on http://localhost:${port}`);startAbandonedCartScheduler();startStaleOrderScheduler();startDropScheduler();startCampaignScheduler();}))
 .catch(e=>{console.error(e);process.exit(1)});
