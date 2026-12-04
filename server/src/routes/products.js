@@ -17,6 +17,7 @@ const router = Router();
   sort (price_asc | price_high | name | newest), min, max.
 */
 import { hasLaunchColumn } from '../services/drops.js';
+import { hasSpinColumn, cleanSpinImages, MIN_SPIN_FRAMES, MAX_SPIN_FRAMES } from '../services/spin.js';
 import { earlyAccessInfo, isTierKey } from '../services/club.js';
 import { deliveredSpend, optionalUserId } from '../services/clubSpend.js';
 
@@ -331,7 +332,7 @@ router.post('/bulk', auth, admin, async (req, res) => {
 // PATCH /api/products/:id — update (admin only)
 router.patch('/:id', auth, admin, async (req, res) => {
   try {
-    const fields = ['model_height_cm', 'model_wears_size', 'fabric_gsm', 'fabric_composition', 'early_access_until', 'early_access_tier', 'launch_at', 'name', 'description', 'category', 'gender', 'size', 'condition', 'price', 'old_price', 'image', 'images', 'stock', 'color', 'fit', 'video', 'meta_title', 'meta_description', 'slug', 'material', 'care_instructions', 'model_details', 'size_chart'];
+    const fields = ['model_height_cm', 'model_wears_size', 'fabric_gsm', 'fabric_composition', 'early_access_until', 'early_access_tier', 'launch_at', 'spin_images', 'name', 'description', 'category', 'gender', 'size', 'condition', 'price', 'old_price', 'image', 'images', 'stock', 'color', 'fit', 'video', 'meta_title', 'meta_description', 'slug', 'material', 'care_instructions', 'model_details', 'size_chart'];
     const sets = [];
     const values = [];
 
@@ -339,6 +340,16 @@ router.patch('/:id', auth, admin, async (req, res) => {
     const wasOut = before.rows.length && Number(before.rows[0].stock) === 0;
     const priceBefore = before.rows.length ? Number(before.rows[0].price) : null;
 
+    if (req.body.spin_images !== undefined) {
+      if (!(await hasSpinColumn())) {
+        return res.status(503).json({ message: '360° views need the latest database update (20261204_004_product_spin.sql). Ask your developer to apply it.' });
+      }
+      const cleaned = cleanSpinImages(req.body.spin_images);
+      if (cleaned === undefined) {
+        return res.status(400).json({ message: `A 360° view needs ${MIN_SPIN_FRAMES} to ${MAX_SPIN_FRAMES} https image links, in rotation order.` });
+      }
+      req.body.spin_images = cleaned;
+    }
     if (req.body.launch_at !== undefined) {
       if (!(await hasLaunchColumn())) {
         return res.status(503).json({ message: 'Scheduled drops need the latest database update (20261204_001_product_launch.sql). Ask your developer to apply it.' });
@@ -374,6 +385,7 @@ router.patch('/:id', auth, admin, async (req, res) => {
         if (['model_height_cm', 'fabric_gsm'].includes(field)) value = cleanInt(value, field === 'fabric_gsm' ? 50 : 100, field === 'fabric_gsm' ? 1000 : 250);
         if (['model_wears_size', 'fabric_composition'].includes(field)) value = String(value ?? '').trim().slice(0, 120) || null;
         if (field === 'images') value = Array.isArray(value) ? value : [];
+        if (field === 'spin_images') value = value === null ? null : JSON.stringify(value);
         if (field === 'size_chart') value = value === null ? null : JSON.stringify(Array.isArray(value) ? value : []);
         values.push(value);
         sets.push(`${field} = $${values.length}`);

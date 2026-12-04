@@ -155,3 +155,17 @@ test('WhatsApp updates are opt-in, off without credentials, and never block orde
   // the sender must never throw into the order flow
   assert.match(wa, /catch \(e\) \{\s*console\.error\('WhatsApp send error:'/);
 });
+
+test('360 spin sets are validated: 8-72 https frames, else cleared or rejected', async () => {
+  const src = readFileSync(new URL('../src/services/spin.js', import.meta.url), 'utf8');
+  // run the pure validator without a database by stripping the db import
+  const pure = src.replace(/import \{ pool \} from '..\/db.js';/, 'const pool = null;');
+  const mod = await import('data:text/javascript;base64,' + Buffer.from(pure).toString('base64'));
+  const frames = (n, p = 'https') => Array.from({ length: n }, (_, i) => `${p}://cdn.example.com/f${i}.jpg`);
+  assert.equal(mod.cleanSpinImages(null), null);
+  assert.equal(mod.cleanSpinImages([]), null);
+  assert.equal(mod.cleanSpinImages(frames(3)), undefined);
+  assert.equal(mod.cleanSpinImages(frames(73)), undefined);
+  assert.equal(mod.cleanSpinImages(frames(8, 'http')), undefined);
+  assert.equal(mod.cleanSpinImages(frames(24)).length, 24);
+});
