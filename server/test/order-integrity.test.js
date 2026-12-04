@@ -121,3 +121,11 @@ test('scheduled drops are enforced server-side and reminders are claimed once', 
   assert.match(drops, /notified_at IS NULL RETURNING 1/);
   assert.match(server, /app\.use\('\/api\/drops',\s*drops\)/);
 });
+
+test('coupon start dates are enforced at validation and hidden from public offers', () => {
+  const coupons = readFileSync(new URL('../src/routes/coupons.js', import.meta.url), 'utf8');
+  const offers = readFileSync(new URL('../src/services/couponOffers.js', import.meta.url), 'utf8');
+  assert.match(coupons, /This offer starts on/);
+  assert.match(coupons, /hasStartsAtColumn\(\)/);
+  assert.match(offers, /c\.starts_at && new Date\(c\.starts_at\) > now/);
+});

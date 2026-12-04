@@ -17,6 +17,26 @@ const router = Router();
 // not security, so a header is enough.
 const isAppRequest = (req) => String(req.headers['x-client'] || '').toLowerCase() === 'offgrid-app';
 
+let startsAtColumn = null;
+async function hasStartsAtColumn() {
+  if (startsAtColumn === true) return true;
+  try {
+    const r = await pool.query(`SELECT 1 FROM information_schema.columns WHERE table_name = 'coupons' AND column_name = 'starts_at' LIMIT 1`);
+    startsAtColumn = r.rows.length > 0;
+  } catch { startsAtColumn = false; }
+  return startsAtColumn;
+}
+const STARTS_AT_MISSING = 'Coupon start dates need the latest database update (20261204_002_coupon_starts_at.sql). Ask your developer to apply it.';
+
+// The admin form sends plain dates (2026-12-31). Indian customers expect "expires on the 31st" to mean
+// the end of that day in India, and a start date to mean the start of that day.
+function indiaDate(value, edge) {
+  if (value === null || value === undefined || value === '') return null;
+  const text = String(value).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return `${text}T${edge === 'end' ? '23:59:59' : '00:00:00'}+05:30`;
+  return Number.isFinite(new Date(text).getTime()) ? text : undefined;
+}
+
 let appOnlyColumn = null;
 async function hasAppOnlyColumn() {
   if (appOnlyColumn === true) return true;
@@ -39,6 +59,10 @@ async function checkCoupon(queryable, rawCode, subtotal, userId = null, viaApp =
 
   if (!coupon) return { ok: false, message: 'Invalid coupon code' };
   if (!coupon.active) return { ok: false, message: 'This coupon is no longer active' };
+  if (coupon.starts_at && new Date(coupon.starts_at) > new Date()) {
+    const when = new Date(coupon.starts_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
+    return { ok: false, message: `This offer starts on ${when}` };
+  }
   if (coupon.app_only && !viaApp) return { ok: false, message: 'This offer is available only when you order in The Off Grid app' };
   if (coupon.expires_at && new Date(coupon.expires_at) < new Date()) {
     return { ok: false, message: 'This coupon has expired' };
@@ -146,11 +170,20 @@ router.post('/', auth, admin, async (req, res) => {
     expires_at = null,
     is_public = false,
     min_tier = null,
-    app_only = false
+    app_only = false,
+    starts_at = null
   } = req.body;
   if (min_tier && !isTierKey(min_tier)) return res.status(400).json({ message: 'Unknown member tier' });
   if (app_only === true && !(await hasAppOnlyColumn())) {
     return res.status(503).json({ message: 'App-only offers need the latest database update (20261202_001_coupon_app_only.sql). Ask your developer to apply it.' });
+  }
+
+  const startsAtValue = indiaDate(starts_at, 'start');
+  const expiresAtValue = indiaDate(expires_at, 'end');
+  if (startsAtValue === undefined || expiresAtValue === undefined) return res.status(400).json({ message: 'Enter valid dates' });
+  if (startsAtValue && !(await hasStartsAtColumn())) return res.status(503).json({ message: STARTS_AT_MISSING });
+  if (startsAtValue && expiresAtValue && new Date(startsAtValue) >= new Date(expiresAtValue)) {
+    return res.status(400).json({ message: 'The start date must be before the expiry date' });
   }
 
   if (!code || !value) {
@@ -171,13 +204,17 @@ router.post('/', auth, admin, async (req, res) => {
         min_order,
         max_discount,
         usage_limit,
-        expires_at,
+        expiresAtValue,
         is_public === true,
         min_tier || null
       ]
     );
-    if (app_only === true) {
-      const upd = await pool.query('UPDATE coupons SET app_only = TRUE WHERE id = $1 RETURNING *', [rows[0].id]);
+    if (app_only === true || startsAtValue) {
+      const sets = [];
+      const params = [rows[0].id];
+      if (app_only === true) sets.push('app_only = TRUE');
+      if (startsAtValue) { params.push(startsAtValue); sets.push(`starts_at = $${params.length}::timestamptz`); }
+      const upd = await pool.query(`UPDATE coupons SET ${sets.join(', ')} WHERE id = $1 RETURNING *`, params);
       return res.status(201).json(upd.rows[0]);
     }
     res.status(201).json(rows[0]);
@@ -204,6 +241,17 @@ router.patch('/:id', auth, admin, async (req, res) => {
       return res.status(503).json({ message: 'App-only offers need the latest database update (20261202_001_coupon_app_only.sql). Ask your developer to apply it.' });
     }
     allowed.push('app_only');
+  }
+  if (req.body.starts_at !== undefined) {
+    if (!(await hasStartsAtColumn())) return res.status(503).json({ message: STARTS_AT_MISSING });
+    allowed.push('starts_at');
+  }
+  for (const key of ['starts_at', 'expires_at']) {
+    if (req.body[key] !== undefined) {
+      const v = indiaDate(req.body[key], key === 'expires_at' ? 'end' : 'start');
+      if (v === undefined) return res.status(400).json({ message: 'Enter valid dates' });
+      req.body[key] = v;
+    }
   }
   const entries = Object.entries(req.body).filter(([k]) => allowed.includes(k));
   if (!entries.length) return res.status(400).json({ message: 'Nothing to update' });

@@ -11,6 +11,7 @@ export function describeOffer(c) {
 /** Only active, unexpired, not-used-up coupons the admin chose to show. */
 export function isOfferVisible(c, now = new Date()) {
   if (!c.is_public || !c.active) return false;
+  if (c.starts_at && new Date(c.starts_at) > now) return false;
   if (c.expires_at && new Date(c.expires_at) < now) return false;
   if (c.usage_limit != null && c.used_count >= c.usage_limit) return false;
   return true;
