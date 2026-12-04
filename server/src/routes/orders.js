@@ -4,7 +4,7 @@ import { Router } from 'express';
 import Razorpay from 'razorpay';
 import crypto from 'crypto';
 import { pool } from '../db.js';
-import { auth, admin } from '../middleware/auth.js';
+import { auth, admin, staff } from '../middleware/auth.js';
 import { checkCoupon, isAppRequest } from './coupons.js';
 import { sendEmail, orderConfirmationEmail, orderStatusEmail } from '../services/email.js';
 import { logStockMovement } from './variants.js';
@@ -1312,7 +1312,7 @@ router.patch(
 router.get(
   '/',
   auth,
-  admin,
+  staff('orders:read'),
   async (req, res) => {
 
     const { rows } =
@@ -1338,13 +1338,20 @@ router.get(
 router.patch(
   '/:id/status',
   auth,
-  admin,
+  staff('orders:fulfil'),
   async (req, res) => {
 
     const {
       status,
       payment_status
     } = req.body;
+
+    // Warehouse staff move orders along the shipping steps only; cancelling and payment changes are admin-only.
+    if (req.user.role !== 'admin') {
+      if (payment_status != null || !['processing', 'shipped', 'out_for_delivery', 'delivered'].includes(status)) {
+        return res.status(403).json({ message: 'Staff can set an order to processing, shipped, out for delivery or delivered. Ask an admin for anything else.' });
+      }
+    }
 
     const shipment = normalizeShipment(req.body);
     if (shipment.error) return res.status(400).json({ message: shipment.error });

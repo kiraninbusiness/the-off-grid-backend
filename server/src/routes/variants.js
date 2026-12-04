@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { pool } from '../db.js';
-import { auth, admin } from '../middleware/auth.js';
+import { auth, admin, staff } from '../middleware/auth.js';
 import { sendEmail, backInStockEmail } from '../services/email.js';
 import { createNotification } from '../services/notifications.js';
 
@@ -127,7 +127,7 @@ router.put('/:id/variants', auth, admin, async (req, res) => {
 });
 
 // PATCH /api/products/:id/variants/:variantId — admin: update stock for one SKU (e.g. restock)
-router.patch('/:id/variants/:variantId', auth, admin, async (req, res) => {
+router.patch('/:id/variants/:variantId', auth, staff('stock'), async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -181,7 +181,7 @@ router.patch('/:id/variants/:variantId', auth, admin, async (req, res) => {
 });
 
 // GET /api/products/:id/stock-movements — admin: the inventory ledger for a product
-router.get('/:id/stock-movements', auth, admin, async (req, res) => {
+router.get('/:id/stock-movements', auth, staff('stock'), async (req, res) => {
   const { rows } = await pool.query(
     `SELECT sm.*, v.size, v.color, v.sku
      FROM stock_movements sm

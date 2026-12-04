@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { pool } from '../db.js';
-import { auth, admin } from '../middleware/auth.js';
+import { auth, admin, staff } from '../middleware/auth.js';
 import { sanitizeText } from '../utils/sanitize.js';
 
 const router = Router();
@@ -46,14 +46,14 @@ router.post('/', async (req, res) => {
 });
 
 // GET /api/contact — admin inbox
-router.get('/', auth, admin, async (req, res) => {
+router.get('/', auth, staff('contact'), async (req, res) => {
   await ensureTable();
   const { rows } = await pool.query('SELECT * FROM contact_messages ORDER BY created_at DESC LIMIT 200');
   res.json(rows);
 });
 
 // PATCH /api/contact/:id — mark resolved (admin only)
-router.patch('/:id', auth, admin, async (req, res) => {
+router.patch('/:id', auth, staff('contact'), async (req, res) => {
   const { rows } = await pool.query(
     `UPDATE contact_messages SET resolved = $1 WHERE id = $2 RETURNING *`,
     [!!req.body.resolved, req.params.id]

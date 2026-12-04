@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import jwt from 'jsonwebtoken';
 import { pool } from '../db.js';
-import { auth, admin } from '../middleware/auth.js';
+import { auth, admin, staff } from '../middleware/auth.js';
 import { sanitizeText } from '../utils/sanitize.js';
 import { createNotification } from '../services/notifications.js';
 
@@ -83,7 +83,7 @@ router.post('/questions/:id/answers', auth, async (req, res) => {
   try {
     const q = await pool.query(`SELECT id, product_id, user_id FROM product_questions WHERE id = $1 AND status = 'published'`, [qid]);
     if (!q.rows.length) return res.status(404).json({ message: 'Question not found' });
-    const isStaff = req.user.role === 'admin';
+    const isStaff = req.user.role === 'admin' || req.user.role === 'support';
     let verified = false;
     if (!isStaff) {
       const bought = await pool.query(
@@ -140,7 +140,7 @@ router.post('/answers/:id/helpful', auth, async (req, res) => {
 });
 
 // ---- Admin: inbox of questions that have no staff answer yet, plus moderation ----
-router.get('/admin/inbox', auth, admin, async (req, res) => {
+router.get('/admin/inbox', auth, staff('qa'), async (req, res) => {
   try {
     const { rows } = await pool.query(
       `SELECT q.id, q.product_id, p.name AS product_name, q.question, q.created_at, u.name AS asker,
@@ -155,7 +155,7 @@ router.get('/admin/inbox', auth, admin, async (req, res) => {
     res.status(500).json({ message: 'Could not load the Q&A inbox' });
   }
 });
-router.patch('/admin/questions/:id', auth, admin, async (req, res) => {
+router.patch('/admin/questions/:id', auth, staff('qa'), async (req, res) => {
   const status = req.body?.status;
   if (!['published', 'hidden'].includes(status)) return res.status(400).json({ message: 'Invalid status' });
   try {
@@ -164,7 +164,7 @@ router.patch('/admin/questions/:id', auth, admin, async (req, res) => {
     res.json({ ok: true });
   } catch (e) { if (e.code === MISSING_TABLE) return unavailable(res); res.status(500).json({ message: 'Could not update question' }); }
 });
-router.patch('/admin/answers/:id', auth, admin, async (req, res) => {
+router.patch('/admin/answers/:id', auth, staff('qa'), async (req, res) => {
   const status = req.body?.status;
   if (!['published', 'hidden'].includes(status)) return res.status(400).json({ message: 'Invalid status' });
   try {

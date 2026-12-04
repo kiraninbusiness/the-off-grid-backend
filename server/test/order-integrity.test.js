@@ -129,3 +129,19 @@ test('coupon start dates are enforced at validation and hidden from public offer
   assert.match(coupons, /hasStartsAtColumn\(\)/);
   assert.match(offers, /c\.starts_at && new Date\(c\.starts_at\) > now/);
 });
+
+test('staff roles: limited permissions, DB re-check, admin-only role management', () => {
+  const mw = readFileSync(new URL('../src/middleware/auth.js', import.meta.url), 'utf8');
+  const orders = readFileSync(new URL('../src/routes/orders.js', import.meta.url), 'utf8');
+  const adminRoutes = readFileSync(new URL('../src/routes/admin.js', import.meta.url), 'utf8');
+  const coupons = readFileSync(new URL('../src/routes/coupons.js', import.meta.url), 'utf8');
+  assert.match(mw, /export function staff\(permission\)/);
+  assert.match(mw, /SELECT role FROM users WHERE id=\$1/);
+  // staff cannot cancel orders or change payment status
+  assert.match(orders, /staff\('orders:fulfil'\)/);
+  assert.match(orders, /payment_status != null \|\| !\['processing', 'shipped', 'out_for_delivery', 'delivered'\]/);
+  // refunds, coupons and role management stay admin-only
+  assert.doesNotMatch(coupons, /staff\(/);
+  assert.match(adminRoutes, /router\.use\(auth, admin\)/);
+  assert.match(adminRoutes, /router\.post\('\/staff'/);
+});

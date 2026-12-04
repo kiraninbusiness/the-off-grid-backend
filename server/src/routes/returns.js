@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import Razorpay from 'razorpay';
 import { pool } from '../db.js';
-import { auth, admin } from '../middleware/auth.js';
+import { auth, admin, staff } from '../middleware/auth.js';
 import { sendEmail, returnStatusEmail } from '../services/email.js';
 import { logStockMovement, notifyRestock } from './variants.js';
 import { createNotification } from '../services/notifications.js';
@@ -129,7 +129,7 @@ router.get('/mine', auth, async (req, res) => {
 });
 
 // GET /api/returns — admin: all requests
-router.get('/', auth, admin, async (req, res) => {
+router.get('/', auth, staff('returns:read'), async (req, res) => {
   const { rows } = await pool.query(
     `SELECT r.*, u.name AS customer_name, u.email AS customer_email,
             o.payment_method, o.payment_status, o.total AS order_total

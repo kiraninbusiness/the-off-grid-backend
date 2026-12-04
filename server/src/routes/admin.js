@@ -1,11 +1,46 @@
 import { Router } from 'express';
 import Razorpay from 'razorpay';
 import { pool } from '../db.js';
-import { auth, admin } from '../middleware/auth.js';
+import { auth, admin, STAFF_ROLES, STAFF_PERMISSIONS } from '../middleware/auth.js';
 import { logAdminAction } from '../services/auditLog.js';
 
 const router = Router();
 router.use(auth, admin);
+
+// STAFF ACCOUNTS — give an existing customer account a limited staff role (admin only).
+router.get('/staff', async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT id, name, email, role, created_at FROM users WHERE role = ANY($1::text[]) ORDER BY name`, [STAFF_ROLES]);
+  res.json({ staff: rows, permissions: STAFF_PERMISSIONS });
+});
+
+router.post('/staff', async (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const role = String(req.body?.role || '');
+  if (!/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ message: 'Enter the staff member\'s email address.' });
+  if (!STAFF_ROLES.includes(role)) return res.status(400).json({ message: 'Role must be support or warehouse.' });
+  try {
+    const found = await pool.query('SELECT id, role FROM users WHERE LOWER(email) = $1', [email]);
+    if (!found.rows.length) return res.status(404).json({ message: 'No account with that email. Ask them to create an account on the website first.' });
+    const user = found.rows[0];
+    if (user.role === 'admin') return res.status(409).json({ message: 'That account is an admin already.' });
+    const { rows } = await pool.query('UPDATE users SET role = $1 WHERE id = $2 RETURNING id, name, email, role', [role, user.id]);
+    logAdminAction(req, { action: 'staff_role_set', entity: 'user', entityId: user.id, oldValue: user.role, newValue: role });
+    res.json(rows[0]);
+  } catch (e) {
+    if (e.code === '23514') return res.status(409).json({ message: 'The database does not allow staff roles yet. Ask your developer to update the users.role rule.' });
+    console.error('STAFF SET FAILED:', e.message);
+    res.status(500).json({ message: 'Could not update the role.' });
+  }
+});
+
+router.delete('/staff/:id', async (req, res) => {
+  const { rows } = await pool.query(
+    `UPDATE users SET role = 'customer' WHERE id = $1 AND role = ANY($2::text[]) RETURNING id, name, email, role`, [req.params.id, STAFF_ROLES]);
+  if (!rows.length) return res.status(404).json({ message: 'Staff member not found.' });
+  logAdminAction(req, { action: 'staff_role_removed', entity: 'user', entityId: rows[0].id });
+  res.json(rows[0]);
+});
 
 // GET /api/admin/customers — list customers with order/spend/loyalty stats
 router.get('/customers', async (req, res) => {
