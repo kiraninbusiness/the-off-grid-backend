@@ -169,3 +169,16 @@ test('360 spin sets are validated: 8-72 https frames, else cleared or rejected',
   assert.equal(mod.cleanSpinImages(frames(8, 'http')), undefined);
   assert.equal(mod.cleanSpinImages(frames(24)).length, 24);
 });
+
+test('3D model links must be https .glb/.gltf files, else cleared or rejected', async () => {
+  const src = readFileSync(new URL('../src/services/spin.js', import.meta.url), 'utf8');
+  const pure = src.replace(/import \{ pool \} from '..\/db.js';/, 'const pool = null;');
+  const mod = await import('data:text/javascript;base64,' + Buffer.from(pure).toString('base64'));
+  assert.equal(mod.cleanModelUrl(null), null);
+  assert.equal(mod.cleanModelUrl('  '), null);
+  assert.equal(mod.cleanModelUrl('http://cdn.example.com/a.glb'), undefined);
+  assert.equal(mod.cleanModelUrl('https://cdn.example.com/a.png'), undefined);
+  assert.equal(mod.cleanModelUrl('javascript:alert(1)'), undefined);
+  assert.equal(mod.cleanModelUrl('not a url'), undefined);
+  assert.equal(mod.cleanModelUrl('https://cdn.example.com/models/tee.GLB'), 'https://cdn.example.com/models/tee.GLB');
+});

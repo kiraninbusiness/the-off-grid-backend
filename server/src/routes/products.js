@@ -17,7 +17,7 @@ const router = Router();
   sort (price_asc | price_high | name | newest), min, max.
 */
 import { hasLaunchColumn } from '../services/drops.js';
-import { hasSpinColumn, cleanSpinImages, MIN_SPIN_FRAMES, MAX_SPIN_FRAMES } from '../services/spin.js';
+import { hasSpinColumn, cleanSpinImages, MIN_SPIN_FRAMES, MAX_SPIN_FRAMES, hasModelColumn, cleanModelUrl } from '../services/spin.js';
 import { earlyAccessInfo, isTierKey } from '../services/club.js';
 import { deliveredSpend, optionalUserId } from '../services/clubSpend.js';
 
@@ -332,7 +332,7 @@ router.post('/bulk', auth, admin, async (req, res) => {
 // PATCH /api/products/:id — update (admin only)
 router.patch('/:id', auth, admin, async (req, res) => {
   try {
-    const fields = ['model_height_cm', 'model_wears_size', 'fabric_gsm', 'fabric_composition', 'early_access_until', 'early_access_tier', 'launch_at', 'spin_images', 'name', 'description', 'category', 'gender', 'size', 'condition', 'price', 'old_price', 'image', 'images', 'stock', 'color', 'fit', 'video', 'meta_title', 'meta_description', 'slug', 'material', 'care_instructions', 'model_details', 'size_chart'];
+    const fields = ['model_height_cm', 'model_wears_size', 'fabric_gsm', 'fabric_composition', 'early_access_until', 'early_access_tier', 'launch_at', 'spin_images', 'model_url', 'name', 'description', 'category', 'gender', 'size', 'condition', 'price', 'old_price', 'image', 'images', 'stock', 'color', 'fit', 'video', 'meta_title', 'meta_description', 'slug', 'material', 'care_instructions', 'model_details', 'size_chart'];
     const sets = [];
     const values = [];
 
@@ -340,6 +340,16 @@ router.patch('/:id', auth, admin, async (req, res) => {
     const wasOut = before.rows.length && Number(before.rows[0].stock) === 0;
     const priceBefore = before.rows.length ? Number(before.rows[0].price) : null;
 
+    if (req.body.model_url !== undefined) {
+      if (!(await hasModelColumn())) {
+        return res.status(503).json({ message: '3D models need the latest database update (20261205_001_product_model.sql). Ask your developer to apply it.' });
+      }
+      const cleanedModel = cleanModelUrl(req.body.model_url);
+      if (cleanedModel === undefined) {
+        return res.status(400).json({ message: 'A 3D model must be one https link to a .glb or .gltf file.' });
+      }
+      req.body.model_url = cleanedModel;
+    }
     if (req.body.spin_images !== undefined) {
       if (!(await hasSpinColumn())) {
         return res.status(503).json({ message: '360° views need the latest database update (20261204_004_product_spin.sql). Ask your developer to apply it.' });

@@ -25,3 +25,26 @@ export function cleanSpinImages(value) {
   }
   return urls;
 }
+
+let modelColumn = null;
+export async function hasModelColumn() {
+  if (modelColumn === true) return true;
+  try {
+    const r = await pool.query(`SELECT 1 FROM information_schema.columns WHERE table_name = 'products' AND column_name = 'model_url' LIMIT 1`);
+    modelColumn = r.rows.length > 0;
+  } catch { modelColumn = false; }
+  return modelColumn;
+}
+
+// A 3D model is one https link to a .glb or .gltf file. Returns the link, null (to clear), or undefined (invalid).
+export function cleanModelUrl(value) {
+  if (value === null || value === undefined || String(value).trim() === '') return null;
+  const raw = String(value).trim();
+  if (raw.length > 500) return undefined;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'https:') return undefined;
+    if (!/\.(glb|gltf)$/i.test(u.pathname)) return undefined;
+    return u.toString();
+  } catch { return undefined; }
+}
