@@ -43,6 +43,16 @@ function logLoginAttempt(email, success, ip) {
 // REGISTER
 // =====================================================
 
+// Turns a friend's referral code into their user id. Unknown or malformed codes are ignored, never an error.
+async function referrerIdFor(code) {
+  const c = String(code ?? '').trim().toUpperCase();
+  if (!/^[A-Z0-9]{4,12}$/.test(c)) return null;
+  try {
+    const r = await pool.query('SELECT id FROM users WHERE referral_code = $1', [c]);
+    return r.rows[0]?.id || null;
+  } catch { return null; }
+}
+
 router.post('/register', async (req, res) => {
   try {
     const { name, email, password, referral_code } = req.body;
@@ -199,10 +209,11 @@ router.post('/otp/verify', async (req, res) => {
       if (taken.rows.length) return res.status(409).json({ message: 'That email already has an account. Sign in with your password or Google instead.' });
       const hash = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 12);
       const myCode = crypto.randomBytes(4).toString('hex').toUpperCase().slice(0, 6);
+      const referredBy = await referrerIdFor(req.body?.referral_code);
       const inserted = await pool.query(
-        `INSERT INTO users (name, email, password_hash, referral_code, phone) VALUES ($1,$2,$3,$4,$5)
+        `INSERT INTO users (name, email, password_hash, referral_code, phone, referred_by) VALUES ($1,$2,$3,$4,$5,$6)
          RETURNING id, name, email, role, referral_code`,
-        [name, email, hash, myCode, phone]
+        [name, email, hash, myCode, phone, referredBy]
       );
       user = inserted.rows[0];
     }
@@ -249,11 +260,12 @@ router.post('/google', async (req, res) => {
       const hash = await bcrypt.hash(randomPassword, 12);
       const myCode = crypto.randomBytes(4).toString('hex').toUpperCase().slice(0, 6);
 
+      const referredBy = await referrerIdFor(req.body?.referral_code);
       const { rows } = await pool.query(
-        `INSERT INTO users (name, email, password_hash, referral_code, google_id)
-         VALUES ($1,$2,$3,$4,$5)
+        `INSERT INTO users (name, email, password_hash, referral_code, google_id, referred_by)
+         VALUES ($1,$2,$3,$4,$5,$6)
          RETURNING id, name, email, role, referral_code`,
-        [name, email, hash, myCode, googleId]
+        [name, email, hash, myCode, googleId, referredBy]
       );
       user = rows[0];
     }

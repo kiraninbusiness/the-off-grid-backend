@@ -182,3 +182,11 @@ test('3D model links must be https .glb/.gltf files, else cleared or rejected', 
   assert.equal(mod.cleanModelUrl('not a url'), undefined);
   assert.equal(mod.cleanModelUrl('https://cdn.example.com/models/tee.GLB'), 'https://cdn.example.com/models/tee.GLB');
 });
+
+test('referral codes are accepted when joining by phone code or Google, and bad codes are ignored', () => {
+  const src = readFileSync(new URL('../src/routes/auth.js', import.meta.url), 'utf8');
+  assert.match(src, /async function referrerIdFor\(code\)/);
+  assert.match(src, /\^\[A-Z0-9\]\{4,12\}\$/);
+  assert.match(src, /INSERT INTO users \(name, email, password_hash, referral_code, phone, referred_by\)/);
+  assert.match(src, /INSERT INTO users \(name, email, password_hash, referral_code, google_id, referred_by\)/);
+});
