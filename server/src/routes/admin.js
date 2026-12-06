@@ -182,6 +182,16 @@ router.get('/analytics', async (req, res) => {
     GROUP BY selected_color ORDER BY units_sold DESC LIMIT 5
   `);
 
+  // last 30 days, one row per day (days with no orders count as zero) for the sales chart
+  const daily = await pool.query(`
+    SELECT to_char(d, 'YYYY-MM-DD') AS day,
+           COALESCE(SUM(o.total) FILTER (WHERE o.status <> 'cancelled'), 0)::int AS revenue,
+           COUNT(o.id) FILTER (WHERE o.status <> 'cancelled')::int AS orders
+    FROM generate_series(CURRENT_DATE - 29, CURRENT_DATE, interval '1 day') d
+    LEFT JOIN orders o ON o.created_at >= d AND o.created_at < d + interval '1 day'
+    GROUP BY d ORDER BY d
+  `);
+
   const lowStock = await pool.query(`SELECT id, name, stock FROM products WHERE stock <= 5 ORDER BY stock ASC LIMIT 10`);
 
   const customerStats = await pool.query(`
@@ -199,6 +209,7 @@ router.get('/analytics', async (req, res) => {
 
   res.json({
     revenue: revenueByPeriod.rows[0],
+    daily: daily.rows,
     best_products: bestProducts.rows,
     best_sizes: bestSizes.rows,
     best_colors: bestColors.rows,

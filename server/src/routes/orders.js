@@ -1341,6 +1341,25 @@ router.get(
 
 
 /*
+  ADMIN — ONE ORDER WITH ITS ITEMS (for the printable packing slip)
+*/
+router.get('/:id/packing', auth, staff('orders:read'), async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  if (!Number.isInteger(id)) return res.status(400).json({ message: 'Invalid order id' });
+  const order = await pool.query(
+    `SELECT o.*, u.name, u.email FROM orders o JOIN users u ON u.id = o.user_id WHERE o.id = $1`,
+    [id]
+  );
+  if (!order.rows.length) return res.status(404).json({ message: 'Order not found' });
+  const items = await pool.query(
+    `SELECT product_id, name, price, quantity, selected_size, selected_color FROM order_items WHERE order_id = $1 ORDER BY id`,
+    [id]
+  );
+  res.json({ ...order.rows[0], items: items.rows });
+});
+
+
+/*
   ADMIN — UPDATE ORDER STATUS
 */
 router.patch(

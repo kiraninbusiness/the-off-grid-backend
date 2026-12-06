@@ -190,3 +190,11 @@ test('referral codes are accepted when joining by phone code or Google, and bad 
   assert.match(src, /INSERT INTO users \(name, email, password_hash, referral_code, phone, referred_by\)/);
   assert.match(src, /INSERT INTO users \(name, email, password_hash, referral_code, google_id, referred_by\)/);
 });
+
+test('admin gets a 30-day sales series and a staff-only packing endpoint', () => {
+  const admin = readFileSync(new URL('../src/routes/admin.js', import.meta.url), 'utf8');
+  assert.match(admin, /generate_series\(CURRENT_DATE - 29, CURRENT_DATE/);
+  assert.match(admin, /daily: daily\.rows/);
+  const orders = readFileSync(new URL('../src/routes/orders.js', import.meta.url), 'utf8');
+  assert.match(orders, /router\.get\('\/:id\/packing', auth, staff\('orders:read'\)/);
+});
