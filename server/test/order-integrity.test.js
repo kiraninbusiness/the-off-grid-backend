@@ -198,3 +198,12 @@ test('admin gets a 30-day sales series and a staff-only packing endpoint', () =>
   const orders = readFileSync(new URL('../src/routes/orders.js', import.meta.url), 'utf8');
   assert.match(orders, /router\.get\('\/:id\/packing', auth, staff\('orders:read'\)/);
 });
+
+test('internal order notes live in their own staff-only table; coupon report is admin-only', () => {
+  const admin = readFileSync(new URL('../src/routes/admin.js', import.meta.url), 'utf8');
+  assert.match(orders, /router\.get\('\/:id\/notes', auth, staff\('orders:read'\)/);
+  assert.match(orders, /router\.post\('\/:id\/notes', auth, staff\('orders:fulfil'\)/);
+  assert.match(orders, /INSERT INTO order_notes/);
+  assert.doesNotMatch(orders, /ALTER TABLE orders/);
+  assert.match(admin, /router\.get\('\/coupon-report'/);
+});

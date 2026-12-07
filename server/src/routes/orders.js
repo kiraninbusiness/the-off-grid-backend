@@ -1360,6 +1360,45 @@ router.get('/:id/packing', auth, staff('orders:read'), async (req, res) => {
 
 
 /*
+  ADMIN — INTERNAL ORDER NOTES (staff only, separate table so customer routes can never leak them)
+*/
+async function hasOrderNotesTable() {
+  try {
+    const r = await pool.query("SELECT to_regclass('public.order_notes') AS t");
+    return !!r.rows[0]?.t;
+  } catch {
+    return false;
+  }
+}
+
+router.get('/:id/notes', auth, staff('orders:read'), async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  if (!Number.isInteger(id)) return res.status(400).json({ message: 'Invalid order id' });
+  if (!(await hasOrderNotesTable())) return res.status(503).json({ message: 'Order notes are not set up yet (migration 20261207_001 pending).' });
+  const { rows } = await pool.query(
+    'SELECT id, author_email, body, created_at FROM order_notes WHERE order_id = $1 ORDER BY created_at DESC LIMIT 100',
+    [id]
+  );
+  res.json(rows);
+});
+
+router.post('/:id/notes', auth, staff('orders:fulfil'), async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  if (!Number.isInteger(id)) return res.status(400).json({ message: 'Invalid order id' });
+  const body = String(req.body?.body || '').trim().slice(0, 500);
+  if (!body) return res.status(400).json({ message: 'Write a note first' });
+  if (!(await hasOrderNotesTable())) return res.status(503).json({ message: 'Order notes are not set up yet (migration 20261207_001 pending).' });
+  const exists = await pool.query('SELECT 1 FROM orders WHERE id = $1', [id]);
+  if (!exists.rows.length) return res.status(404).json({ message: 'Order not found' });
+  const { rows } = await pool.query(
+    'INSERT INTO order_notes (order_id, author_email, body) VALUES ($1, $2, $3) RETURNING id, author_email, body, created_at',
+    [id, req.user.email || null, body]
+  );
+  res.status(201).json(rows[0]);
+});
+
+
+/*
   ADMIN — UPDATE ORDER STATUS
 */
 router.patch(

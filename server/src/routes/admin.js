@@ -143,6 +143,22 @@ router.get('/stock-alerts', async (req, res) => {
   res.json(rows);
 });
 
+// GET /api/admin/coupon-report — how often each coupon code was used and how much it discounted
+router.get('/coupon-report', async (req, res) => {
+  const { rows } = await pool.query(`
+    SELECT UPPER(coupon_code) AS code,
+           COUNT(*)::int AS uses,
+           COALESCE(SUM(coupon_discount), 0)::int AS total_discount,
+           COALESCE(SUM(total), 0)::int AS order_value,
+           MAX(created_at) AS last_used
+    FROM orders
+    WHERE coupon_code IS NOT NULL AND coupon_code <> '' AND status <> 'cancelled'
+    GROUP BY UPPER(coupon_code)
+    ORDER BY uses DESC, total_discount DESC
+  `);
+  res.json(rows);
+});
+
 // GET /api/admin/analytics — revenue/order/product/customer KPIs
 router.get('/analytics', async (req, res) => {
   const revenueByPeriod = await pool.query(`
