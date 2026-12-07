@@ -207,3 +207,12 @@ test('internal order notes live in their own staff-only table; coupon report is 
   assert.doesNotMatch(orders, /ALTER TABLE orders/);
   assert.match(admin, /router\.get\('\/coupon-report'/);
 });
+
+test('admin can delete a customer only with email confirmation, never staff or self, and it is logged', () => {
+  const admin = readFileSync(new URL('../src/routes/admin.js', import.meta.url), 'utf8');
+  assert.match(admin, /router\.delete\('\/customers\/:id'/);
+  assert.match(admin, /confirm_email/);
+  assert.match(admin, /u\.role !== 'customer'/);
+  assert.match(admin, /UPDATE orders SET user_id = NULL/);
+  assert.match(admin, /action: 'customer_deleted'/);
+});

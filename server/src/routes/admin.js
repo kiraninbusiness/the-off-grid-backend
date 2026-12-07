@@ -143,6 +143,36 @@ router.get('/stock-alerts', async (req, res) => {
   res.json(rows);
 });
 
+// DELETE /api/admin/customers/:id — remove a customer account (admin only; same cleanup as self-delete)
+// Orders are kept for accounting (user_id set to NULL). The admin must type the customer's email to confirm.
+router.delete('/customers/:id', async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  if (!Number.isInteger(id)) return res.status(400).json({ message: 'Invalid customer id' });
+  if (id === req.user.id) return res.status(400).json({ message: 'You cannot delete your own account here.' });
+  const found = await pool.query('SELECT id, name, email, role FROM users WHERE id = $1', [id]);
+  const u = found.rows[0];
+  if (!u) return res.status(404).json({ message: 'Customer not found' });
+  if (u.role !== 'customer') return res.status(409).json({ message: 'Only customer accounts can be deleted here. Remove the staff role first.' });
+  const typed = String(req.body?.confirm_email || '').trim().toLowerCase();
+  if (typed !== String(u.email || '').toLowerCase()) return res.status(400).json({ message: 'Type the customer\'s email exactly to confirm.' });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('UPDATE orders SET user_id = NULL WHERE user_id = $1', [id]);
+    await client.query('UPDATE users SET referred_by = NULL WHERE referred_by = $1', [id]);
+    await client.query('DELETE FROM users WHERE id = $1', [id]);
+    await client.query('COMMIT');
+  } catch (e) {
+    await client.query('ROLLBACK');
+    console.error('ADMIN CUSTOMER DELETE ERROR:', e.message);
+    return res.status(500).json({ message: 'Could not delete this customer. Some records still reference the account.' });
+  } finally {
+    client.release();
+  }
+  logAdminAction(req, { action: 'customer_deleted', entity: 'user', entityId: id, oldValue: { name: u.name, email: u.email } });
+  res.json({ success: true });
+});
+
 // GET /api/admin/coupon-report — how often each coupon code was used and how much it discounted
 router.get('/coupon-report', async (req, res) => {
   const { rows } = await pool.query(`
