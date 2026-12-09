@@ -223,3 +223,11 @@ test('cancellation WhatsApp message: template exists and is sent for admin and c
   assert.match(orders, /sendOrderWhatsApp\(updatedResult\.rows\[0\], 'cancelled'\)/);
   assert.match(orders, /\['processing', 'shipped', 'out_for_delivery', 'delivered', 'cancelled'\]\.includes\(status\)/);
 });
+
+test('admin orders: summary computed in SQL before /:id, paging and filters on the list, deleted-customer orders stay visible', () => {
+  assert.ok(orders.indexOf("router.get('/summary'") > 0 && orders.indexOf("router.get('/summary'") < orders.indexOf("router.get('/:id', auth"));
+  assert.match(orders, /router\.get\('\/summary', auth, staff\('orders:read'\)/);
+  assert.match(orders, /LEFT JOIN users u\s+ON u\.id = o\.user_id/);
+  assert.match(orders, /req\.query\.limit !== undefined/);
+  assert.match(orders, /Math\.min\(Math\.max\(parseInt\(req\.query\.limit, 10\) \|\| 50, 1\), 5000\)/);
+});

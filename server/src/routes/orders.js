@@ -1061,6 +1061,45 @@ export async function restoreOrderBenefits(client, order) {
 /*
   CUSTOMER — GET ONE ORDER
 */
+/*
+  ADMIN — ORDER SUMMARY (all numbers computed in the database, so the admin page
+  does not need to download every order). Days are Indian dates.
+*/
+router.get('/summary', auth, staff('orders:read'), async (req, res) => {
+  const ist = "(created_at AT TIME ZONE 'Asia/Kolkata')::date";
+  const today = "(NOW() AT TIME ZONE 'Asia/Kolkata')::date";
+  const open = "status NOT IN ('delivered','cancelled','shipped','out_for_delivery','returned','refunded')";
+  const [counts, perDay, toShip, recent] = await Promise.all([
+    pool.query(`SELECT status, COUNT(*)::int AS n, COALESCE(SUM(total) FILTER (WHERE status <> 'cancelled'), 0)::bigint AS revenue FROM orders GROUP BY status`),
+    pool.query(`
+      SELECT d::date AS day,
+             COUNT(o.id)::int AS orders,
+             COALESCE(SUM(o.total), 0)::bigint AS revenue
+      FROM generate_series(${today} - 6, ${today}, '1 day') d
+      LEFT JOIN orders o ON ${ist.replace('created_at', 'o.created_at')} = d::date AND o.status <> 'cancelled'
+      GROUP BY d ORDER BY d`),
+    pool.query(`SELECT o.id, o.total, COALESCE(u.name, o.shipping_name, 'Customer') AS name,
+                       (SELECT COUNT(*)::int FROM orders WHERE ${open}) AS total_count
+                FROM orders o LEFT JOIN users u ON u.id = o.user_id
+                WHERE ${open.replace(/status/g, 'o.status')}
+                ORDER BY o.created_at DESC LIMIT 6`),
+    pool.query(`SELECT id, status, total FROM orders ORDER BY created_at DESC LIMIT 5`)
+  ]);
+  const by = {};
+  let total = 0;
+  let revenue = 0;
+  for (const r of counts.rows) { by[r.status] = r.n; total += r.n; revenue += Number(r.revenue); }
+  res.json({
+    total,
+    revenue,
+    by_status: by,
+    days: perDay.rows.map((r) => ({ day: r.day, orders: r.orders, revenue: Number(r.revenue) })),
+    to_ship: toShip.rows.map(({ total_count, ...rest }) => rest),
+    to_ship_count: toShip.rows[0]?.total_count || 0,
+    recent: recent.rows
+  });
+});
+
 router.get('/:id', auth, async (req, res) => {
   const { rows } = await pool.query(
     `SELECT * FROM orders WHERE id = $1 AND user_id = $2`,
@@ -1318,24 +1357,53 @@ router.patch(
 
 
 /*
-  ADMIN — ALL ORDERS
+  ADMIN — ORDERS
+  Without parameters it returns every order (the staff desk relies on that).
+  The admin page passes limit/offset and optional q (search), status and range
+  (today | week | month) so it loads one page at a time.
+  Orders of deleted customers stay visible (LEFT JOIN).
 */
+const ORDER_STATUSES = new Set(['pending', 'processing', 'shipped', 'out_for_delivery', 'delivered', 'cancelled']);
 router.get(
   '/',
   auth,
   staff('orders:read'),
   async (req, res) => {
+    const where = [];
+    const params = [];
+    const status = String(req.query.status || '');
+    if (status && ORDER_STATUSES.has(status)) { params.push(status); where.push(`o.status = $${params.length}`); }
+    const range = { today: 0, week: 6, month: 29 }[String(req.query.range || '')];
+    if (range !== undefined) {
+      params.push(range);
+      where.push(`(o.created_at AT TIME ZONE 'Asia/Kolkata')::date >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date - $${params.length}::int`);
+    }
+    const q = String(req.query.q || '').trim().slice(0, 80);
+    if (q) {
+      params.push(`%${q.replace(/[%_\\]/g, '\\$&')}%`);
+      const n = params.length;
+      where.push(`(o.id::text ILIKE $${n} OR 'OG' || LPAD(o.id::text, 6, '0') ILIKE $${n} OR u.name ILIKE $${n} OR u.email ILIKE $${n} OR o.shipping_name ILIKE $${n} OR o.shipping_phone ILIKE $${n} OR o.shipping_address ILIKE $${n} OR o.status ILIKE $${n})`);
+    }
+    let paging = '';
+    if (req.query.limit !== undefined) {
+      const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 5000);
+      const offset = Math.max(parseInt(req.query.offset, 10) || 0, 0);
+      params.push(limit, offset);
+      paging = ` LIMIT $${params.length - 1} OFFSET $${params.length}`;
+    }
 
     const { rows } =
       await pool.query(
         `SELECT
            o.*,
-           u.name,
-           u.email
+           COALESCE(u.name, o.shipping_name, 'Deleted customer') AS name,
+           COALESCE(u.email, o.shipping_email) AS email
          FROM orders o
-         JOIN users u
+         LEFT JOIN users u
            ON u.id = o.user_id
-         ORDER BY o.created_at DESC`
+         ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+         ORDER BY o.created_at DESC, o.id DESC${paging}`,
+        params
       );
 
     res.json(rows);
