@@ -6,7 +6,7 @@ import { normalizePhone } from './otp.js';
   Off unless WHATSAPP_TOKEN and WHATSAPP_PHONE_NUMBER_ID are set. Customers must opt in
   (users.whatsapp_updates). Each message uses a template you create and get approved in
   WhatsApp Manager; the template NAMES come from env (defaults below) and each template body
-  takes the same positional variables:
+  takes the same positional variables (order_cancelled gets "-" for {{3}}):
     {{1}} customer first name   {{2}} order number (OG000123)   {{3}} courier + tracking, or "-"
 */
 const API_VERSION = process.env.WHATSAPP_API_VERSION || 'v21.0';
@@ -14,7 +14,8 @@ const TEMPLATES = {
   processing: () => process.env.WHATSAPP_TEMPLATE_PROCESSING || 'order_confirmed',
   shipped: () => process.env.WHATSAPP_TEMPLATE_SHIPPED || 'order_shipped',
   out_for_delivery: () => process.env.WHATSAPP_TEMPLATE_OUT_FOR_DELIVERY || 'order_out_for_delivery',
-  delivered: () => process.env.WHATSAPP_TEMPLATE_DELIVERED || 'order_delivered'
+  delivered: () => process.env.WHATSAPP_TEMPLATE_DELIVERED || 'order_delivered',
+  cancelled: () => process.env.WHATSAPP_TEMPLATE_CANCELLED || 'order_cancelled'
 };
 
 export function whatsappConfigured() {

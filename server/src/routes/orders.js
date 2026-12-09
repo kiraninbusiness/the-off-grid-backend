@@ -1164,6 +1164,9 @@ router.patch(
           updatedResult.rows[0]
       });
 
+      // Tell the customer on WhatsApp too (opt-in only, fire-and-forget).
+      sendOrderWhatsApp(updatedResult.rows[0], 'cancelled');
+
     } catch (e) {
 
       await client.query(

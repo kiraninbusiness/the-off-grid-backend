@@ -216,3 +216,10 @@ test('admin can delete a customer only with email confirmation, never staff or s
   assert.match(admin, /UPDATE orders SET user_id = NULL/);
   assert.match(admin, /action: 'customer_deleted'/);
 });
+
+test('cancellation WhatsApp message: template exists and is sent for admin and customer cancels', () => {
+  const wa = readFileSync(new URL('../src/services/whatsapp.js', import.meta.url), 'utf8');
+  assert.match(wa, /cancelled: \(\) => process\.env\.WHATSAPP_TEMPLATE_CANCELLED \|\| 'order_cancelled'/);
+  assert.match(orders, /sendOrderWhatsApp\(updatedResult\.rows\[0\], 'cancelled'\)/);
+  assert.match(orders, /\['processing', 'shipped', 'out_for_delivery', 'delivered', 'cancelled'\]\.includes\(status\)/);
+});
