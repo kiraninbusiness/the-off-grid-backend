@@ -231,3 +231,13 @@ test('admin orders: summary computed in SQL before /:id, paging and filters on t
   assert.match(orders, /req\.query\.limit !== undefined/);
   assert.match(orders, /Math\.min\(Math\.max\(parseInt\(req\.query\.limit, 10\) \|\| 50, 1\), 5000\)/);
 });
+
+test('wishlist low-stock alerts: cron-secret route, once a week per product, no new table', () => {
+  const products = readFileSync(new URL('../src/routes/products.js', import.meta.url), 'utf8');
+  const svc = readFileSync(new URL('../src/services/lowStockAlerts.js', import.meta.url), 'utf8');
+  assert.match(products, /router\.post\('\/low-stock-alerts'/);
+  assert.match(products, /x-cron-secret/);
+  assert.match(svc, /INTERVAL '7 days'/);
+  assert.match(svc, /type: 'low_stock'/);
+  assert.doesNotMatch(svc, /CREATE TABLE|ALTER TABLE/);
+});

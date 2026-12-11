@@ -6,6 +6,7 @@ import { fuzzyMatches } from '../services/fuzzy.js';
 import { sendEmail, priceDropEmail } from '../services/email.js';
 import { createNotification } from '../services/notifications.js';
 import { logAdminAction } from '../services/auditLog.js';
+import { runLowStockSweep } from '../services/lowStockAlerts.js';
 
 const router = Router();
 
@@ -258,6 +259,14 @@ router.post('/', auth, admin, async (req, res) => {
 // Body: { rows: [...], dryRun?: boolean }. Everything is validated first; if ANY row is invalid
 // nothing is written. Products whose name+category already exist are skipped, so re-uploading
 // the same sheet is safe.
+// External scheduler entry point (same x-cron-secret as the other cron routes): wishlist "only 2 left" alerts.
+router.post('/low-stock-alerts', async (req, res) => {
+  const secret = process.env.CRON_SECRET;
+  if (!secret) return res.status(503).json({ message: 'CRON_SECRET is not configured on the server' });
+  if (req.headers['x-cron-secret'] !== secret) return res.status(401).json({ message: 'Invalid cron secret' });
+  res.json({ alerts_sent: await runLowStockSweep() });
+});
+
 router.post('/bulk', auth, admin, async (req, res) => {
   const rows = Array.isArray(req.body?.rows) ? req.body.rows : null;
   if (!rows || !rows.length) return res.status(400).json({ message: 'Send a list of products in "rows"' });
