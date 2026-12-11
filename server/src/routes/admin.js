@@ -173,6 +173,47 @@ router.delete('/customers/:id', async (req, res) => {
   res.json({ success: true });
 });
 
+// GET /api/admin/sales-report?days=30 — units and item revenue per product and per category, plus slow movers.
+// Revenue here is item price x quantity before order-level discounts. Cancelled orders are left out.
+router.get('/sales-report', async (req, res) => {
+  const days = [7, 30, 90, 365].includes(parseInt(req.query.days, 10)) ? parseInt(req.query.days, 10) : 30;
+  const { rows: products } = await pool.query(`
+    SELECT p.id, p.name, p.category, p.stock,
+           COALESCE(s.units, 0)::int AS units,
+           COALESCE(s.revenue, 0)::int AS revenue,
+           s.last_sold
+    FROM products p
+    LEFT JOIN (
+      SELECT oi.product_id,
+             SUM(oi.quantity) AS units,
+             SUM(oi.quantity * oi.price) AS revenue,
+             MAX(o.created_at) AS last_sold
+      FROM order_items oi
+      JOIN orders o ON o.id = oi.order_id AND o.status <> 'cancelled'
+      WHERE o.created_at >= NOW() - ($1::int * INTERVAL '1 day')
+      GROUP BY oi.product_id
+    ) s ON s.product_id = p.id
+    ORDER BY revenue DESC, units DESC, p.name
+  `, [days]);
+  const byCat = new Map();
+  for (const r of products) {
+    const k = r.category || 'Uncategorised';
+    const c = byCat.get(k) || { category: k, units: 0, revenue: 0, products: 0 };
+    c.units += r.units; c.revenue += r.revenue; c.products += 1;
+    byCat.set(k, c);
+  }
+  const categories = [...byCat.values()].sort((a, b) => b.revenue - a.revenue);
+  // Slow movers: in stock, nothing sold in the period.
+  const slow = products.filter((r) => r.units === 0 && Number(r.stock) > 0).sort((a, b) => Number(b.stock) - Number(a.stock)).slice(0, 25);
+  res.json({
+    days,
+    totals: { units: products.reduce((t, r) => t + r.units, 0), revenue: products.reduce((t, r) => t + r.revenue, 0) },
+    categories,
+    products: products.filter((r) => r.units > 0),
+    slow_movers: slow
+  });
+});
+
 // GET /api/admin/coupon-report — how often each coupon code was used and how much it discounted
 router.get('/coupon-report', async (req, res) => {
   const { rows } = await pool.query(`

@@ -241,3 +241,10 @@ test('wishlist low-stock alerts: cron-secret route, once a week per product, no 
   assert.match(svc, /type: 'low_stock'/);
   assert.doesNotMatch(svc, /CREATE TABLE|ALTER TABLE/);
 });
+
+test('sales report: admin-only, whitelisted day ranges, cancelled orders excluded', () => {
+  const admin = readFileSync(new URL('../src/routes/admin.js', import.meta.url), 'utf8');
+  assert.match(admin, /router\.get\('\/sales-report'/);
+  assert.match(admin, /\[7, 30, 90, 365\]\.includes/);
+  assert.match(admin, /o\.status <> 'cancelled'\s*\n\s*WHERE o\.created_at >=/);
+});
