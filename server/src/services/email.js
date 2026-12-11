@@ -131,6 +131,34 @@ function shipmentHtml(order) {
   return parts.join('');
 }
 
+const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
+
+// Sent once when an order is delivered: item list, totals and a link to the printable invoice page.
+// No tax breakdown is shown here on purpose (same as the invoice page, until the GST details are confirmed).
+export function invoiceEmail(order, items, invoiceUrl) {
+  const ref = `OG${String(order.id).padStart(6, '0')}`;
+  const rows = (items || []).map((i) => `
+      <tr>
+        <td style="padding:8px 0;border-bottom:1px solid #eee">${escapeHtml(i.name)}<br><span style="color:#777;font-size:12px">${escapeHtml([i.selected_size, i.selected_color].filter(Boolean).join(' · '))} × ${escapeHtml(i.quantity)}</span></td>
+        <td style="padding:8px 0;border-bottom:1px solid #eee;text-align:right;white-space:nowrap">${inr(Number(i.price || 0) * Number(i.quantity || 0))}</td>
+      </tr>`).join('');
+  const line = (label, value) => (Number(value) > 0 ? `<tr><td style="padding:3px 0;color:#555">${label}</td><td style="padding:3px 0;text-align:right">-${inr(value)}</td></tr>` : '');
+  return {
+    subject: `Your invoice for order ${ref}`,
+    html: wrap('Your order summary and invoice', `
+      <p>Thank you for shopping with THE OFF GRID. Here is the summary of order <strong>${ref}</strong>${order.created_at ? `, placed on ${escapeHtml(new Date(order.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }))}` : ''}.</p>
+      <table style="width:100%;border-collapse:collapse;font-size:14px">${rows}</table>
+      <table style="width:100%;border-collapse:collapse;font-size:14px;margin-top:10px">
+        ${line('Coupon', order.coupon_discount)}${line('Discount', order.discount)}${line('Gift card', order.gift_card_discount)}${line('Points used', order.points_redeemed)}
+        <tr><td style="padding:8px 0;font-weight:bold;border-top:2px solid #111">Total</td><td style="padding:8px 0;font-weight:bold;text-align:right;border-top:2px solid #111">${inr(order.total)}</td></tr>
+      </table>
+      <p>Payment: ${escapeHtml(String(order.payment_method || '').toUpperCase() || '-')}</p>
+      <p><a href="${escapeHtml(invoiceUrl)}" style="background:#111;color:#fff;padding:12px 20px;text-decoration:none;display:inline-block">VIEW / PRINT INVOICE</a></p>
+      <p style="color:#777;font-size:12px">Need a return or exchange? You can request one within 10 days of delivery from your account.</p>
+    `)
+  };
+}
+
 export function backInStockEmail(productName, productUrl, variantLabel = null) {
   const displayName = variantLabel ? `${productName} — ${variantLabel}` : productName;
   return {

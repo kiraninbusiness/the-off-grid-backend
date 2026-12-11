@@ -248,3 +248,12 @@ test('sales report: admin-only, whitelisted day ranges, cancelled orders exclude
   assert.match(admin, /\[7, 30, 90, 365\]\.includes/);
   assert.match(admin, /o\.status <> 'cancelled'\s*\n\s*WHERE o\.created_at >=/);
 });
+
+test('invoice email: sent once on the first move to delivered, no tax breakdown, escaped', () => {
+  const email = readFileSync(new URL('../src/services/email.js', import.meta.url), 'utf8');
+  assert.match(email, /export function invoiceEmail/);
+  assert.match(email, /escapeHtml\(i\.name\)/);
+  assert.doesNotMatch(email.slice(email.indexOf('export function invoiceEmail'), email.indexOf('export function backInStockEmail')), /GST|CGST|SGST/);
+  assert.match(orders, /status === 'delivered' && previousStatus !== 'delivered'/);
+  assert.match(orders, /previousStatus = existingOrder\.status/);
+});

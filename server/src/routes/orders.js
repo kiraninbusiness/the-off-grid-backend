@@ -7,7 +7,7 @@ import crypto from 'crypto';
 import { pool } from '../db.js';
 import { auth, admin, staff } from '../middleware/auth.js';
 import { checkCoupon, isAppRequest } from './coupons.js';
-import { sendEmail, orderConfirmationEmail, orderStatusEmail } from '../services/email.js';
+import { sendEmail, orderConfirmationEmail, orderStatusEmail, invoiceEmail } from '../services/email.js';
 import { logStockMovement } from './variants.js';
 import { createNotification } from '../services/notifications.js';
 import { pointsForOrder, earlyAccessInfo } from '../services/club.js';
@@ -1496,6 +1496,7 @@ router.patch(
     const client = await pool.connect();
 
     let updatedOrder;
+    let previousStatus = null;
 
     try {
       await client.query('BEGIN');
@@ -1509,6 +1510,7 @@ router.patch(
         await client.query('ROLLBACK');
         return res.status(404).json({ message: 'Order not found' });
       }
+      previousStatus = existingOrder.status;
 
       const allowedStatuses = new Set(['pending', 'processing', 'shipped', 'out_for_delivery', 'delivered', 'cancelled']);
       const allowedPaymentStatuses = new Set(['pending', 'paid', 'failed', 'refunded']);
@@ -1607,6 +1609,16 @@ router.patch(
       if (email) {
         const { subject, html } = orderStatusEmail(updatedOrder);
         sendEmail({ to: email, subject, html }).catch((e) => console.error('status email failed:', e.message));
+      }
+      // Invoice email, once, the first time the order becomes delivered.
+      if (email && status === 'delivered' && previousStatus !== 'delivered') {
+        pool.query('SELECT name, quantity, price, selected_size, selected_color FROM order_items WHERE order_id = $1 ORDER BY id', [updatedOrder.id])
+          .then(({ rows: items }) => {
+            const url = `${process.env.FRONTEND_URL || 'http://localhost:5173'}/invoice/${updatedOrder.id}`;
+            const mail = invoiceEmail(updatedOrder, items, url);
+            return sendEmail({ to: email, subject: mail.subject, html: mail.html });
+          })
+          .catch((e) => console.error('invoice email failed:', e.message));
       }
       sendOrderWhatsApp(updatedOrder, status);
       if (updatedOrder.user_id) {
