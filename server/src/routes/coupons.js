@@ -70,6 +70,14 @@ async function checkCoupon(queryable, rawCode, subtotal, userId = null, viaApp =
   if (coupon.usage_limit != null && coupon.used_count >= coupon.usage_limit) {
     return { ok: false, message: 'This coupon has reached its usage limit' };
   }
+  if (coupon.first_order_only) {
+    if (!userId) return { ok: false, message: 'Sign in to use this first-order offer' };
+    const prior = await queryable.query(
+      `SELECT 1 FROM orders WHERE user_id = $1 AND status <> 'cancelled' LIMIT 1`,
+      [userId]
+    );
+    if (prior.rows.length) return { ok: false, message: 'This offer is only for your first order' };
+  }
   if (coupon.min_tier) {
     const label = (TIERS[tierRank(coupon.min_tier)] || TIERS[0]).name;
     if (!userId) return { ok: false, message: `Sign in to use this ${label} member coupon` };
